@@ -1,0 +1,60 @@
+TranscribeKit
+On-device Swift port of Cohere Transcribe 2 (Core ML), with its conversion scripts.
+
+The code in this repository is licensed under the MIT License (see LICENSE), except where
+stated below.
+
+This is an unofficial, community project. It is not made, endorsed, reviewed or supported
+by Cohere or Cohere Labs. "Cohere" is a trademark of Cohere Inc. and is used here only to
+identify the models this software runs.
+
+Models
+------
+This repository contains no model weights. The Swift library runs Core ML conversions of
+Cohere Transcribe 2 and Cohere Transcribe 2 Nano, developed by Cohere and Cohere Labs and
+released under the Apache License, Version 2.0:
+  https://huggingface.co/CohereLabs/cohere-transcribe-2.0
+  https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+The converted models are distributed separately, under the same license, with their own
+LICENSE and NOTICE files.
+
+Test data
+---------
+The following files contain transcripts of clips from the FLEURS test set (Conneau et al.,
+"FLEURS: Few-shot Learning Evaluation of Universal Representations of Speech", 2022,
+https://huggingface.co/datasets/google/fleurs, CC BY 4.0), whose sentences come from
+FLoRes-101 (Goyal et al., 2021, CC BY-SA 4.0). Those transcripts remain under
+CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/); they are model output for
+the FLEURS recordings and may differ from the original sentences:
+  Tests/TranscribeKitTests/Fixtures/transcripts.json
+  Tests/TranscribeKitTests/Fixtures/join_cases.json
+  and transcripts quoted in the reports under docs/
+No audio from FLEURS is included in this repository; the tests read the clips from the
+user's own copy of the model repository.
+
+Other fixtures under Tests/TranscribeKitTests/Fixtures/ were computed from synthetic
+signals with the Cohere tokenizer and the Hugging Face transformers feature extractor
+(both Apache License 2.0).
+
+Vendored code
+-------------
+The Python files in conversion/ctk/eval/normalizers/, except __init__.py, are copied from the
+Open ASR Leaderboard (https://github.com/huggingface/open_asr_leaderboard) at commit
+5c801ba1ea3a71e8fd10cab6d623f44ead7ee95f, Copyright The HuggingFace Inc. team, licensed under
+the Apache License, Version 2.0: normalizer/normalizer.py, english_abbreviations.py,
+chinese_normalizer.py and armenian_normalizer.py unchanged, and parts of normalizer/data_utils.py,
+normalizer/eval_utils.py and transformers/run_eval.py unchanged except their imports (the folder's
+NOTICE lists the lines). normalizer.py is "Copyright 2022 The OpenAI team and The HuggingFace
+Team" and derives from the Whisper repository (https://github.com/openai/whisper), Copyright (c)
+2022 OpenAI, MIT License. The Apache License text (LICENSE) and Whisper's MIT notice
+(LICENSE-whisper) are in that folder. These files are used only to score transcripts in the
+evaluation harness and are not part of the Swift library. They import num2words (LGPL), which is
+installed separately and not included here.
+
+Dependencies
+------------
+swift-argument-parser (https://github.com/apple/swift-argument-parser), Apache License 2.0
+with the Swift Runtime Library Exception, is used by the two command-line tools only and is
+fetched by Swift Package Manager; it is not included here. The conversion scripts use
+PyTorch (BSD-3-Clause), Hugging Face transformers (Apache License 2.0) and coremltools
+(BSD-3-Clause), installed separately.

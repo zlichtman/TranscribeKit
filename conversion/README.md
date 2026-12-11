@@ -1,0 +1,142 @@
+# ctk: conversion toolkit
+
+Python side of the port: the PyTorch reference (`transformers` 5.27.0,
+`CohereAsrV2ForConditionalGeneration`, float32, CPU, eager attention, greedy, batch size 1),
+the parity dumps the Core ML and Swift code are checked against, the Core ML export, and the
+release packaging.
+The interface it produces is fixed in [`docs/model-contract.md`](../docs/model-contract.md).
+
+Run every command from the repository root. The path contains spaces: quote it.
+
+## Environment
+
+```sh
+uv venv --python 3.12 work.nosync/venv
+uv pip install --python work.nosync/venv/bin/python -r conversion/requirements.txt
+uv pip install --python work.nosync/venv/bin/python -e conversion
+```
+
+`requirements.txt` pins the direct dependencies to the tested versions; `pyproject.toml` lists the
+same packages. `import ctk.common` (which every module does first) points `HF_HOME` at
+`work.nosync/hf`. The first run downloads the snapshots (`model.safetensors`: Nano 0.9 GB, 2B 4.0 GB); after
+that, set `HF_HUB_OFFLINE=1`. Use the CPU: PyTorch on MPS crashed inside `generate`.
+
+## Reference runner
+
+```sh
+# Bundled clips (tests/samples.json of the snapshot, 28 clips x 2 modes), compared with
+# Cohere's expected transcripts; writes work.nosync/reference/<model>/results*.json
+HF_HUB_OFFLINE=1 work.nosync/venv/bin/python -m ctk.reference --model nano
+HF_HUB_OFFLINE=1 work.nosync/venv/bin/python -m ctk.reference --model nano --dither 0
+HF_HUB_OFFLINE=1 work.nosync/venv/bin/python -m ctk.reference --model nano --detect-language
+
+# Any file, any length, through the processor's loading, resampling and chunking
+HF_HUB_OFFLINE=1 work.nosync/venv/bin/python -m ctk.reference --model nano \
+    --audio work.nosync/reference/long/long_en_90s.wav --language en --mode verbatim
+```
+
+`--model 2b` runs the 2B model (about 9 GB of RAM in float32; run one model at a time).
+
+## Parity dumps
+
+```sh
+# All 28 clips in both modes -> work.nosync/parity/<model>/<sample_id>__<mode>/
+HF_HUB_OFFLINE=1 work.nosync/venv/bin/python -m ctk.dump_reference --model nano
+# Some cases only
+HF_HUB_OFFLINE=1 work.nosync/venv/bin/python -m ctk.dump_reference --model nano \
+    --cases en_us-1671__row_000110__verbatim
+# Long audio -> work.nosync/parity/<model>/longform/<file stem>/
+HF_HUB_OFFLINE=1 work.nosync/venv/bin/python -m ctk.dump_reference --model nano \
+    --long work.nosync/reference/long/long_en_90s.wav --language en
+# Format check of the dumps
+HF_HUB_OFFLINE=1 work.nosync/venv/bin/python -m pytest conversion/tests/test_dump_format.py
+```
+
+The files and their fields are specified in `docs/model-contract.md`, section 5. Measured results:
+[`docs/reference-results.md`](../docs/reference-results.md).
+
+## Core ML export
+
+A variant is one model at one precision: `nano-fp32`, `nano-fp16`, `2b-fp32`, `2b-fp16`. Each is
+a folder under `work.nosync/coreml/` with three Core ML packages (`AudioEncoder`, `CrossKV`,
+`TextDecoder`), `tokenizer.json` and `config.json`.
+
+```sh
+# All four variants with the default recipes, each followed by the Swift parity check
+conversion/build_all.sh
+# Some variants only, or without the check
+conversion/build_all.sh nano-fp16
+CHECK=0 conversion/build_all.sh 2b-fp32
+
+# The two steps by hand
+work.nosync/venv/bin/python -m ctk.export_encoder --model nano --precision fp16
+work.nosync/venv/bin/python -m ctk.export_decoder --model nano --precision fp16 --kind explicit
+```
+
+With no further options each export uses the recipe for that model and precision in
+`ctk/recipes.py`, which also holds the compute units written to `config.json` (`runtime`). float32
+builds are the plain reference function. float16 builds use exact rewrites that lower the float16
+error on Core ML (query/key weights scaled by 256, SiLU and sigmoid computed from `exp`, and for 2B
+a feed-forward scale that guards against overflow). A flag overrides one setting:
+`--activation`, `--qk-scale`, `--ffn-scale`, `--sub-scale`, `--ne-rewrite` / `--no-ne-rewrite`.
+Why each setting was chosen: [`docs/research/11-precision-float16-ane.md`](../docs/research/11-precision-float16-ane.md),
+[`docs/encoder-export.md`](../docs/encoder-export.md), [`docs/decoder-export.md`](../docs/decoder-export.md),
+[`docs/2b-rollout.md`](../docs/2b-rollout.md).
+
+Python-side checks of a built variant against the dumps (the Swift harness, `ctk-parity check`, is
+the one that decides):
+
+```sh
+work.nosync/venv/bin/python -m ctk.export_encoder --model nano --check work.nosync/coreml/nano-fp16
+work.nosync/venv/bin/python -m ctk.export_decoder --model nano --precision fp16 --kind explicit --check-only
+```
+
+A 2B export needs up to 17 GB of memory and about a minute. Exports and checks refuse to start with
+less than 100 GB of free disk space.
+
+## Release packaging
+
+```sh
+# Compiled models, manifest, model card, license and notice -> work.nosync/release/huggingface/
+work.nosync/venv/bin/python -m ctk.package --repo-id OWNER/REPOSITORY --package-url https://github.com/OWNER/REPOSITORY
+work.nosync/venv/bin/python -m ctk.package --verify
+```
+
+Nothing is uploaded. The templates are in `release/`; the steps for publishing are in
+[`docs/release.md`](../docs/release.md).
+
+## Evaluation
+
+Word error rates against ground truth and against the reference, with bootstrap intervals
+(`ctk.eval`; plan in [`docs/research/17-evaluation-plan.md`](../docs/research/17-evaluation-plan.md),
+how to run it and the results in [`docs/evaluation.md`](../docs/evaluation.md)). Extra packages:
+`uv pip install --python work.nosync/venv/bin/python -r conversion/requirements-eval.txt`.
+
+```sh
+PY=work.nosync/venv/bin/python; E=work.nosync/eval
+$PY -m ctk.eval.score --selftest                       # reproduces the leaderboard's saved scores, offline
+$PY -m ctk.eval.prepare --set bundled28                # manifest of the 28 bundled clips (no download)
+HF_HUB_OFFLINE=1 $PY -m ctk.reference --model nano --manifest $E/manifests/bundled28.jsonl --mode verbatim \
+    --out $E/results/nano-reference-fp32/bundled28.verbatim.given.jsonl --resume
+"$HOME/Library/Caches/TranscribeKit/spm/release/ctk-parity" transcribe --model-dir work.nosync/coreml/nano-fp16 \
+    --manifest $E/manifests/bundled28.jsonl --mode verbatim --out $E/results/nano-fp16/default/bundled28.verbatim.given.jsonl
+$PY -m ctk.eval.score --manifest $E/manifests/bundled28.jsonl --results $E/results/nano-fp16/default/bundled28.verbatim.given.jsonl \
+    --target $E/results/nano-reference-fp32/bundled28.verbatim.given.jsonl --json $E/scores/nano-fp16.json
+$PY -m ctk.eval.compare --manifest M --a REFERENCE_RESULTS --b VARIANT_RESULTS --target truth --margin 0.10
+$PY -m ctk.eval.report --scores $E/scores --out $E/report.md
+# A flip to examine: parity dumps for chosen utterances, then the stage-by-stage check
+HF_HUB_OFFLINE=1 $PY -m ctk.dump_reference --model nano --manifest M --ids ID1,ID2 --mode verbatim
+```
+
+`ctk.eval.prepare --set <key> --allow-download` reads the public test sets at pinned revisions; it
+refuses without that flag, and refuses sets whose terms are not clearly permissive.
+
+## Disk space
+
+Core ML keeps a compiled copy of every model a process loads. Run the cleanup after a batch of
+model loads; it removes only this project's Core ML caches and leftover temporary models, and keeps
+what a running job may be using:
+
+```sh
+work.nosync/venv/bin/python -m ctk.clean            # --dry-run lists what would go
+```

@@ -1,0 +1,35 @@
+{{TITLE}}
+Unofficial Core ML conversion of Cohere Transcribe 2 and Cohere Transcribe 2 Nano.
+Conversion copyright (c) {{COPYRIGHT}}. Released under the Apache License, Version 2.0
+(see LICENSE).
+
+This product includes model weights developed by Cohere and Cohere Labs:
+
+  Cohere Transcribe 2       https://huggingface.co/CohereLabs/cohere-transcribe-2.0
+  Cohere Transcribe 2 Nano  https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+
+released by Cohere under the Apache License, Version 2.0. The source revision of each
+variant is recorded in its config.json and manifest.json.
+
+This is an unofficial, community conversion. It is not made, endorsed, reviewed or
+supported by Cohere or Cohere Labs. "Cohere" is a trademark of Cohere Inc. and is used
+here only to identify the original models.
+
+Changes made to the original weights (Apache License 2.0, section 4(b)):
+
+  - Converted from PyTorch (safetensors, bfloat16) to Core ML with coremltools, and
+    compiled to .mlmodelc with Apple's Core ML compiler.
+  - Split into three models: AudioEncoder, CrossKV (the decoder's cross-attention keys
+    and values) and TextDecoder (one token per call).
+  - Fixed input sizes: a 35 s audio window (3500 feature frames) and 512 decoder
+    positions.
+  - Stored and computed in float32 ("-fp32" variants) or float16 ("-fp16" variants).
+  - In some float16 builds, parts of the computation are written in a different but
+    equivalent form to reduce float16 error: query/key weights multiplied by a power of
+    two with the following norms adjusted, and SiLU/sigmoid computed from exp (exactly,
+    or with a clip that changes them by at most 6e-5). The options of each model are
+    listed in its variant's manifest.json where the export recorded them.
+  - Not retrained or fine-tuned. The word-timestamp and alignment heads of the original
+    models are not included.
+  - tokenizer.json is copied unchanged from the source repository. config.json,
+    manifest.json, README.md and this NOTICE are new files.

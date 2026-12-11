@@ -1,0 +1,149 @@
+import ArgumentParser
+import Foundation
+import ParityKit
+import TranscribeKit
+
+/// `ctk-parity transcribe`: one variant over an evaluation manifest, through the public API
+/// (`Transcriber.transcribe(contentsOf:options:)`, the audio file read as an app would read it), into the result
+/// format that `python -m ctk.eval.score` reads (docs/research/17-evaluation-plan.md, section 6.4).
+struct Transcribe: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Transcribes every utterance of an evaluation manifest (ctk.eval) into a result file (JSON Lines).")
+
+    @Option(help: "A variant folder.")
+    var modelDir: String
+
+    @Option(help: "The manifest (written by python -m ctk.eval.prepare).")
+    var manifest: String
+
+    @Option(help: "The result file to write.")
+    var out: String
+
+    @Option(help: "Transcript mode: verbatim or clean.")
+    var mode = "verbatim"
+
+    @Option(help: "given (each utterance's language from the manifest) or auto (the model detects it).")
+    var language = "given"
+
+    @Option(name: .customLong("units"), help: "Compute units (default: what the variant's config.json recommends).")
+    var units: UnitsSpec = UnitsSpec(argument: "default")!
+
+    @Flag(help: "Continue an existing result file: skip the utterances already in it.")
+    var resume = false
+
+    @Flag(help: "Turn the runtime's guards off (short-audio padding, repetition stop, token budget), as the reference runs.")
+    var noGuards = false
+
+    func validate() throws {
+        guard ["verbatim", "clean"].contains(mode) else { throw ValidationError("--mode must be verbatim or clean") }
+        guard ["given", "auto"].contains(language) else { throw ValidationError("--language must be given or auto") }
+    }
+
+    func run() async throws {
+        let manifest = try EvalManifest(contentsOf: URL(fileURLWithPath: self.manifest))
+        let modelURL = URL(fileURLWithPath: modelDir)
+        let transcriber = try await Transcriber(modelDirectory: modelURL, configuration: units.configuration)
+        let info = transcriber.model
+        let resolved = ModelComputeUnits(encoder: info.configuration.encoderComputeUnits,
+                                         crossKV: info.configuration.crossKVComputeUnits,
+                                         decoder: info.configuration.decoderComputeUnits)
+        print("\(info.variant), units \(resolved): compile \(fixed(info.compileTime)) s, load \(fixed(info.loadTime)) s")
+
+        let guards = TranscriptionOptions(padsShortAudio: !noGuards, stopsRepetitionLoops: !noGuards,
+                                          limitsTokensToAudioLength: !noGuards)
+        let header = EvalResults.RunHeader(
+            system: EvalResults.System(
+                kind: "swift", variant: info.variant, model: info.variant.split(separator: "-").first.map(String.init) ?? info.variant,
+                precision: info.precision, sourceRevision: info.sourceRevision,
+                modelDirDigest: try ModelDirectoryDigest.compute(modelURL), units: resolved.description,
+                runtime: "TranscribeKit \(Self.gitCommit() ?? "unknown commit")", torchThreads: nil),
+            decoding: EvalResults.Decoding(mode: mode, language: language, dither: guards.dither,
+                                           maxTokensPerChunk: guards.maximumTokensPerChunk,
+                                           guards: Self.describe(guards)),
+            manifest: EvalResults.ManifestRef(name: manifest.name, sha256: manifest.sha256),
+            host: SystemSnapshot.now(),
+            // Loading includes the warm-up predictions (`Transcriber.ModelInfo.loadTime`).
+            timing: EvalResults.LoadTiming(compileS: info.compileTime, loadS: info.loadTime, warmupS: nil),
+            startedAt: EvalResults.timestamp())
+        let writer = try EvalResultWriter(url: URL(fileURLWithPath: out), header: header, resume: resume)
+        let todo = manifest.utterances.filter { !writer.done.contains($0.id) }
+        print("\(manifest.name): \(manifest.utterances.count) utterances, \(writer.done.count) already done, \(todo.count) to run")
+
+        let start = ContinuousClock.now
+        var errors = 0
+        var audioSeconds = 0.0
+        for (index, utterance) in todo.enumerated() {
+            var options = guards
+            options.mode = TranscriptMode(rawValue: mode)
+            options.language = language == "given" ? Language(rawValue: utterance.language) : nil
+            let result: EvalResults.Result
+            do {
+                result = try await transcribe(utterance, in: manifest, options: options, with: transcriber)
+            } catch {
+                errors += 1
+                result = EvalResults.Result(id: utterance.id, language: options.language?.rawValue, text: "", chunks: [],
+                                            timing: nil, memory: nil, thermalState: nil, error: String(describing: error))
+            }
+            try writer.write(result)
+            audioSeconds += utterance.durationS ?? 0
+            let tokens = result.chunks.map(\.tokenIds.count).reduce(0, +)
+            print("[\(index + 1)/\(todo.count)] \(utterance.id) \(result.error.map { "ERROR \($0)" } ?? "\(tokens) tokens")")
+        }
+        try writer.finish(EvalResults.Summary(
+            utterances: todo.count, errors: errors, audioS: audioSeconds, wallS: start.duration(to: .now).seconds,
+            footprintPeakBytes: ProcessMemory.physicalFootprint()?.peak, finishedAt: EvalResults.timestamp()))
+        print("wrote \(out)")
+    }
+
+    private func transcribe(_ utterance: EvalManifest.Utterance, in manifest: EvalManifest,
+                            options: TranscriptionOptions, with transcriber: Transcriber) async throws -> EvalResults.Result {
+        let url = manifest.audioURL(utterance)
+        if let expected = utterance.sha256, try SHA256Digest.hex(ofFile: url) != expected {
+            throw ValidationError("\(url.path): SHA-256 differs from the manifest")
+        }
+        let transcription = try await transcriber.transcribe(contentsOf: url, options: options)
+        let decoded = transcription.chunks.last?.sampleRange.upperBound ?? 0
+        if let expected = utterance.numSamples, decoded != expected {
+            throw ValidationError("\(url.path): \(decoded) samples decoded, the manifest says \(expected)")
+        }
+        let t = transcription.timings
+        let memory = ProcessMemory.physicalFootprint()
+        return EvalResults.Result(
+            id: utterance.id, language: options.language?.rawValue, text: transcription.text,
+            chunks: transcription.chunks.map {
+                EvalResults.Chunk(start: $0.sampleRange.lowerBound, end: $0.sampleRange.upperBound, tokenIds: $0.tokenIDs,
+                                  endedWithEos: !$0.reachedTokenLimit && !$0.repetitionDetected,
+                                  reachedTokenLimit: $0.reachedTokenLimit, repetitionDetected: $0.repetitionDetected)
+            },
+            timing: EvalResults.Timing(audioLoadingS: t.audioLoading, featuresS: t.features, encoderS: t.encoder,
+                                       crosskvS: t.crossKV, decodingS: t.decoding, detokenizationS: t.detokenization,
+                                       totalS: t.total, decoderSteps: t.decoderSteps, generatedTokens: t.generatedTokens),
+            memory: EvalResults.Memory(footprintBytes: memory?.current, footprintPeakBytes: memory?.peak),
+            thermalState: SystemSnapshot.thermalStateName(ProcessInfo.processInfo.thermalState), error: nil)
+    }
+
+    private static func describe(_ options: TranscriptionOptions) -> String {
+        "pad short audio \(options.padsShortAudio ? "on" : "off"), repetition stop \(options.stopsRepetitionLoops ? "on" : "off"), "
+            + "token budget \(options.limitsTokensToAudioLength ? "on" : "off")"
+    }
+
+    /// The repository's commit, with `-dirty` when the working tree has changes, or nil outside a git checkout.
+    private static func gitCommit() -> String? {
+        func git(_ arguments: [String]) -> String? {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = arguments
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            guard (try? process.run()) != nil else { return nil }
+            let output = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { return nil }
+            return String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let commit = git(["rev-parse", "--short", "HEAD"]) else { return nil }
+        let dirty = git(["status", "--porcelain", "--untracked-files=no"]).map { !$0.isEmpty } ?? false
+        return commit + (dirty ? "-dirty" : "")
+    }
+}

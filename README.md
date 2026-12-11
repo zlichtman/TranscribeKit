@@ -1,0 +1,203 @@
+# TranscribeKit
+
+On-device speech-to-text for Apple platforms. TranscribeKit is a Swift package that runs
+Core ML conversions of **Cohere Transcribe 2** (2B parameters) and **Cohere Transcribe 2
+Nano** (456M parameters), together with the Python scripts that convert the original models
+and check every stage of the port against them.
+
+> **Unofficial.** This project is not made, endorsed, reviewed or supported by Cohere or
+> Cohere Labs. "Cohere" is a trademark of Cohere Inc. and is used here only to identify the
+> models this software runs.
+
+- 14 languages: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese,
+  Korean, Polish, Portuguese, Spanish, Vietnamese. The language can be given or detected.
+- Verbatim or clean transcripts, with punctuation and capitalization.
+- Audio of any length and any format AVFoundation reads. It is resampled to 16 kHz mono and
+  cut into windows of at most 35 s, as the original model's processor does.
+- Live dictation: text that updates while audio is still arriving.
+- The library has no third-party dependencies.
+
+Original models:
+[CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and
+[CohereLabs/cohere-transcribe-2.0-nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano),
+both Apache 2.0.
+
+## Models
+
+Each variant is one model at one precision. The converted models are published separately
+on Hugging Face: `HF-OWNER/HF-REPOSITORY` (placeholder until the models are published).
+
+| Variant | Size | Same tokens as the PyTorch original | Speed | Peak memory |
+| --- | --- | --- | --- | --- |
+| `nano-fp16` | 0.9 GB | 56 of 57 test cases | 84 times real time | 0.3 GB |
+| `nano-fp32` | 1.8 GB | 57 of 57 | 54 times real time | 0.5 to 0.6 GB |
+| `2b-fp16` | 4.3 GB | 57 of 57 | 42 to 44 times real time | 2.2 GB |
+| `2b-fp32` | 8.5 GB | 57 of 57 | 23 times real time | 0.6 to 0.7 GB |
+
+- The 57 test cases are the 28 clips that ship with the original models, in verbatim and
+  clean mode, and one 84 s recording. "Same tokens" means the decoded token sequence is
+  identical to the original's, not merely a similar text.
+- The one difference of `nano-fp16` is at a step where the original's two most likely
+  tokens are almost equally likely (a full stop against a comma), so float16 rounding picks
+  the other one.
+- Speed and memory were measured on one Mac (Apple M5 Pro, macOS 27.2) on 28 clips, 488 s
+  of audio. Start with `nano-fp16`.
+- Not measured yet: word error rate on public benchmarks, any iPhone or iPad, other Macs.
+
+Every number, with the method and the faster settings that trade a little exactness for
+speed, is in [docs/benchmarks.md](docs/benchmarks.md).
+
+## Use
+
+Requirements: macOS 15 or later on Apple silicon, Swift 6. iOS 18 is a build target of the
+package, but no variant has been measured on a device yet.
+
+1. Add the package. In Xcode: File, Add Package Dependencies, and paste
+   `https://github.com/zlichtman/TranscribeKit`. In a `Package.swift`:
+
+   ```swift
+   dependencies: [
+       .package(url: "https://github.com/zlichtman/TranscribeKit", branch: "main"),
+   ],
+   targets: [
+       .target(name: "YourApp", dependencies: [
+           .product(name: "TranscribeKit", package: "TranscribeKit"),
+       ]),
+   ]
+   ```
+
+2. Transcribe. The model is downloaded from Hugging Face the first time it is needed and
+   kept on disk:
+
+   ```swift
+   import TranscribeKit
+
+   let store = HuggingFaceModelStore(repository: "HF-OWNER/HF-REPOSITORY")
+
+   // Load once and reuse. Loading takes a second or more; transcribing is fast.
+   let transcriber = try await Transcriber(model: "nano-fp16", store: store)
+   let result = try await transcriber.transcribe(
+       contentsOf: URL(filePath: "speech.wav"),
+       options: TranscriptionOptions(language: .english, mode: .clean))
+   print(result.text)
+
+   // Or one call.
+   let text = try await transcribe(URL(filePath: "speech.wav"), model: "nano-fp16", store: store)
+   ```
+
+   `language: nil` (the default) lets the model detect the language; giving it is more
+   accurate. `mode` is `.verbatim` (the default) or `.clean`.
+
+From the command line:
+
+```sh
+swift run -c release transcribekit-cli speech.wav --model nano-fp16 --repo HF-OWNER/HF-REPOSITORY --language en
+```
+
+### Downloading models
+
+- The first use of a variant downloads it (0.9 GB for `nano-fp16`). Every file is checked
+  against the size and SHA-256 in the variant's manifest, and an interrupted download resumes
+  where it stopped. Later launches use the copy in `Application Support/TranscribeKit/Models`
+  and make no network request.
+- To show progress, pass a `progress` closure to `Transcriber(model:store:progress:)`, or
+  download ahead of time with `try await store.directory(for: "nano-fp16") { progress in ... }`.
+- For an app you ship, pin the files you tested: pass a full commit hash as `revision`.
+  The store then gives exactly that commit's files and needs no network once they are on
+  disk. A branch such as `"main"`, or a tag, keeps the version it resolved to at first use
+  until the app calls `store.update(_:)`, which downloads only the files that changed.
+- Each downloaded version is a folder of its own whose files never change, so a model being
+  loaded is never modified underneath. A version that only a branch used is deleted after
+  the branch has moved on, once no running program uses it. A version a pinned app was
+  given stays until the app calls `store.removeOtherVersions(of:)`; do that after a
+  successful load, to reclaim what earlier releases of the app pinned.
+- `store.downloadedModels()` lists what is on disk, `store.remove(_:)` deletes a variant,
+  and `store.removeUnusedFiles()` reclaims what interrupted downloads left.
+- The files are as trustworthy as the repository and the TLS connection to it. To fix the
+  exact files at build time, also pin each variant's manifest SHA-256
+  (`manifestSHA256: ["nano-fp16": "..."]`).
+- Failures throw `ModelDownloadError` (no network, model not found, not enough space, and
+  so on), each with a message that says what to do.
+- You can also fetch a variant folder yourself and load it from there:
+
+  ```sh
+  hf download HF-OWNER/HF-REPOSITORY --include "nano-fp16/*" --local-dir ./models
+  ```
+
+  ```swift
+  let transcriber = try await Transcriber(modelDirectory: URL(filePath: "models/nano-fp16"))
+  ```
+
+The design, what is verified and what is not: [docs/model-download.md](docs/model-download.md).
+
+### What else the library does
+
+- **Live dictation.** `LiveTranscription` takes audio as it arrives and returns the text so
+  far, with the part that will no longer change marked as confirmed. Its final text equals
+  transcribing the whole recording.
+- **Compute units.** Each variant's `config.json` names where each of its three models runs
+  best (GPU, Neural Engine or CPU), and the library follows it. Pass a
+  `Transcriber.Configuration` to choose yourself.
+- **Guards.** Three protections against known failures of the model are on by default and
+  can each be switched off in `TranscriptionOptions`: audio under 1 s is padded (the model
+  invents sentences on very short audio), a repetition loop is stopped, and the number of
+  tokens is limited by the length of the audio. They change none of the 57 test cases.
+- **A hook for clean-up.** `TranscriptionOptions.postProcessor` takes any
+  `TranscriptPostProcessor`, a pass over the finished text, for example a language model
+  that removes filler words. The package does not ship one.
+
+## How the port is checked
+
+The PyTorch model in `transformers` is the reference. `ctk-parity check` compares four
+stages with dumps from it, each stage fed the reference's own input so that an error cannot
+hide behind an earlier one: the audio features, the encoder output, the decoder's logits,
+and the final tokens and text. A float32 build must match within tight tolerances and
+produce identical tokens in every case. A float16 build is judged on tokens: a difference
+is accepted only where the reference itself is at a near-tie, by a rule that compares the
+reference's margin with the logit error measured in the same run.
+
+The interface between the conversion and the runtime, and the tolerances, are fixed in
+[docs/model-contract.md](docs/model-contract.md).
+
+## Converting the models yourself
+
+```sh
+conversion/build_all.sh      # all four variants, each followed by the parity check
+```
+
+Setup, the reference runner, the parity dumps and the release packaging are described in
+[conversion/README.md](conversion/README.md). The reasons behind the float16 export
+settings are in [docs/research/11-precision-float16-ane.md](docs/research/11-precision-float16-ane.md).
+
+## Layout
+
+- `Sources/TranscribeKit`: the library.
+- `Sources/transcribekit-cli`: the command-line tool.
+- `Sources/ParityKit`, `Sources/ctk-parity`: the parity harness and benchmark tool.
+- `conversion/`: Python (`ctk`, the conversion toolkit): reference runner, Core ML export,
+  parity dumps, release packaging.
+- `docs/`: the model contract, the benchmarks, and the reports behind them.
+
+## Limits
+
+- **Transcription only.** The original models can also give word-level timestamps; that is
+  not converted yet. The detected language is not returned.
+- **Downloads run only while the app is in the foreground.** There are no background
+  downloads and no option to avoid cellular data yet, and the download has not been tried
+  against the published repository, which does not exist yet.
+- **iPhone and iPad are untested.** The package builds for iOS 18, but nothing has been
+  measured on a device. `2b-fp16` is not suited to phones: its 3.7 GB encoder does not run
+  on the Neural Engine.
+- **float16 variants are not always token-identical** to the original. Use an `-fp32`
+  variant when exact agreement matters.
+- **No accuracy benchmark of the conversion** beyond agreement with the original on 57
+  cases. Cohere publishes the original models' accuracy on their model cards.
+- Each 35 s window is processed as a whole, so the time for a short clip is the time for a
+  full window.
+
+## License
+
+The code is under the MIT License (see `LICENSE`). The converted models are under the
+Apache License 2.0, as are Cohere's originals, and are distributed separately with their
+own `LICENSE` and `NOTICE`. Some test fixtures contain transcripts of FLEURS clips under
+CC BY-SA 4.0: see `NOTICE`.

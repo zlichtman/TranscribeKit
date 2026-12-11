@@ -1,0 +1,33 @@
+# Heavy local-only work: venv, Hugging Face cache, converted models, parity dumps.
+# The .nosync suffix also keeps it out of iCloud Drive.
+*.nosync/
+
+# SwiftPM / Xcode (build with --scratch-path outside iCloud; see AGENTS.md)
+.build/
+.swiftpm/
+*.xcuserdata
+xcuserdata/
+DerivedData/
+build/
+
+# Core ML artifacts never go in git (they go to Hugging Face)
+*.mlpackage/
+*.mlmodelc/
+*.mlmodel
+*.safetensors
+*.npy
+*.npz
+# ...except the small test fixtures
+!Tests/**/Fixtures/**
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# macOS / editors
+.DS_Store
+.claude/
+.cursor/
