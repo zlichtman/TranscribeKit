@@ -71,7 +71,7 @@ def test_chunked_sessions_are_scored_per_session(tmp_path):
     rows.append({"id": "lone", "audio": "y.wav", "language": "en", "text": "", "group": "lone"})
     manifest = write_manifest(tmp_path, rows)
     results = write_results(tmp_path, "r.jsonl", manifest, {"c1": "three four", "c0": " one two ", "lone": "x"})
-    scored = score.score(manifest.path, results, "truth")
+    scored = score.score([manifest.path], [results], ["truth"])
     assert scored["sets"]["e22"]["n"] == 1  # one session; the utterance with empty ground truth is left out
     assert scored["sets"]["e22"]["rate"] == 0
     assert scored["excluded"] == ["lone"]
@@ -94,11 +94,11 @@ def test_identity_and_flips(tmp_path):
         "u0": [chunk([10, 11, 12])],  # identical
         "u1": [chunk([10, 20, 12])],  # flip at step 1, gap 0.005, to the runner-up
         "u2": [chunk([10, 11, 21])],  # flip at step 2, gap 0.8: unexplained
-        "u3": [chunk([10, 11], eos=False)],  # stopped early (a guard), not a margin flip
+        "u3": [chunk([10, 11], eos=False)],  # stopped early without a guard: not explained
     }
     variant = write_results(tmp_path, "var.jsonl", manifest,
                             {"u0": "a b c", "u1": "a x c", "u2": "a b y", "u3": "a b"}, ours)
-    scored = score.score(manifest.path, variant, str(reference))
+    scored = score.score([manifest.path], [variant], [str(reference)])
     identity, flips = scored["identity"], scored["flips"]
     assert (identity["tokens_equal"], identity["text_equal"], identity["n"]) == (1, 1, 4)
     assert flips["bins"] == {"<0.01": 1, "0.01-0.1": 0, "0.1-0.3": 0, "0.3-0.5": 0, ">=0.5": 1}
@@ -120,4 +120,31 @@ def test_results_must_cover_the_manifest(tmp_path):
                                          {"id": "u2", "audio": "y", "language": "en", "text": "b"}])
     results = write_results(tmp_path, "r.jsonl", manifest, {"u1": "a"})
     with pytest.raises(SystemExit, match="no result for 1"):
-        score.score(manifest.path, results, "truth")
+        score.score([manifest.path], [results], ["truth"])
+
+
+def test_guard_differences_are_classified():
+    reference = {"chunks": [chunk([10, 11, 12], margins=[2.0, 2.0, 2.0, 2.0], runners_up=[1, 1, 1, 1])]}
+    stopped = {"chunks": [chunk([10, 11], eos=False) | {"repetition_detected": True}]}
+    assert score.flip_of("u", stopped, reference)["kind"] == "guard: repetition stop"
+    budget = {"chunks": [chunk([10], eos=False) | {"reached_token_limit": True}]}
+    assert score.flip_of("u", budget, reference)["kind"] == "guard: token budget"
+    short_reference = {"chunks": [chunk([10, 11]) | {"end": 8000, "margins": [3.0, 3.0, 3.0]}]}
+    short_ours = {"chunks": [chunk([10, 20]) | {"end": 8000}]}
+    assert score.flip_of("u", short_ours, short_reference, pads_short_audio=True)["kind"] == "guard: short chunk padded"
+    assert score.flip_of("u", short_ours, short_reference, pads_short_audio=False)["kind"] == "flip"
+
+
+def test_several_manifests_form_one_aggregate(tmp_path):
+    paths = []
+    for name, text, hypothesis in (("a", "the cat sat down", "the cat sat down"), ("b", "red blue", "red")):
+        folder = tmp_path / name
+        folder.mkdir()
+        manifest = formats.write_manifest(folder / "m.jsonl", {"name": name, "set": name, "audio_root": "."},
+                                          [{"id": "u", "audio": "x.wav", "language": "en", "text": text}])
+        paths.append((manifest.path, write_results(folder, "r.jsonl", manifest, {"u": hypothesis})))
+    scored = score.score([p for p, _ in paths], [r for _, r in paths], ["truth", "truth"])
+    assert scored["manifest"] == "a+b"
+    assert {name: s["rate"] for name, s in scored["sets"].items()} == {"a": 0.0, "b": 0.5}
+    assert scored["aggregate"]["macro"] == 0.25
+    assert scored["aggregate"]["pooled"] == pytest.approx(1 / 6)

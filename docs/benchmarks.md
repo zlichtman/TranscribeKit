@@ -10,6 +10,7 @@ These are the numbers the README and the model card quote.
   a few percent.
 - Reference: the original PyTorch models in `transformers` 5.27.0, float32, CPU, greedy
   decoding.
+- Word error rates on public test sets are in [evaluation.md](evaluation.md).
 
 ## Agreement with the reference
 
@@ -126,8 +127,6 @@ let configuration = Transcriber.Configuration(
 
 ## Not measured
 
-- Word error rate on public benchmarks. Only agreement with the reference is measured;
-  Cohere publishes the original models' accuracy.
 - Any iPhone or iPad, and any other Mac.
 - Audio much longer than 84 s.
 - A fully idle machine.

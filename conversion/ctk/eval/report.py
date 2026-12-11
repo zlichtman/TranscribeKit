@@ -63,16 +63,18 @@ def truth_table(scores: list[dict]) -> list[str]:
 
 def reference_table(scores: list[dict]) -> list[str]:
     lines = ["| System | Token identity | Normalized text equal | Error rate against the reference, macro % | "
-             "Flips <0.01 / 0.01-0.1 / 0.1-0.3 / 0.3-0.5 / >=0.5 | Unexplained |", "|---|---|---|---|---|---|"]
+             "Flips <0.01 / 0.01-0.1 / 0.1-0.3 / 0.3-0.5 / >=0.5 | Guard differences | Unexplained |",
+             "|---|---|---|---|---|---|---|"]
     for s in sorted(scores, key=lambda s: system_label(s["system"], s["decoding"])):
         i, f = s["identity"], s["flips"]
-        rate = s["aggregate"].get("macro")
-        if rate is None:
+        rate = s.get("aggregate", {}).get("macro")
+        if rate is None and s.get("sets"):
             (only,) = s["sets"].values()
             rate = only["rate"]
         lines.append(f"| {system_label(s['system'], s['decoding'])} | {i['tokens_equal']} of {i['n']} "
                      f"({percent(i['rate'], i['rate_ci95'])}) | {i['normalized_equal']} of {i['n']} | {percent(rate)} | "
-                     + " / ".join(str(v) for v in f["bins"].values()) + f" | {len(f['unexplained'])} |")
+                     + " / ".join(str(v) for v in f["bins"].values())
+                     + f" | {sum(v for k, v in f.get('kinds', {}).items() if k.startswith('guard'))} | {len(f['unexplained'])} |")
     return lines
 
 

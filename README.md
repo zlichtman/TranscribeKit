@@ -57,10 +57,41 @@ stands for that repository.
   also holds 1.9 GB of GPU memory of its own for that model, against 0.1 to 0.2 GB for the
   other three. The figure is steady and repeatable; the reason is not yet known
   ([docs/benchmarks.md](docs/benchmarks.md)).
-- Not measured yet: word error rate on public benchmarks, any iPhone or iPad, other Macs.
+- Not measured yet: any iPhone or iPad, other Macs.
 
 Every number, with the method and the faster settings that trade a little exactness for
 speed, is in [docs/benchmarks.md](docs/benchmarks.md).
+
+## Accuracy
+
+Word error rate in percent (character error rate for Chinese, Japanese and Korean) on fixed
+subsets of public test sets: 1,817 utterances, 5.3 hours of audio.
+
+| Variant | LibriSpeech clean | LibriSpeech other | AMI, Earnings-22, Monsoon, VoxPopuli (mean) | FLEURS, 14 languages | No-voice clips with words (HushBench) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `nano-fp32` | 1.09 | 2.55 | 4.62 | 4.25 | 1 of 100 |
+| `nano-fp16` | 1.09 | 2.55 | 4.61 | 4.26 | 1 of 100 |
+| `2b-fp32` | 0.99 | 2.13 | 3.63 | 2.96 | 0 of 100 |
+| `2b-fp16` | 0.99 | 2.13 | 3.62 | 2.96 | 0 of 100 |
+
+- Every variant is within 0.05 points of the original PyTorch model on the same audio. The
+  one exception is in the port's favour: the original Nano model falls into a repetition
+  loop on one AMI utterance (16.87% on that set), and the runtime's repetition guard stops
+  it (8.34%). With the guard off, the port reproduces the loop.
+- Same tokens as the original, utterance by utterance: `2b-fp32` 1,817 of 1,817,
+  `nano-fp32` 1,815 (the other two are where a guard acts), `2b-fp16` 1,813, `nano-fp16`
+  1,806. Every float16 difference is at a step where the original's two best tokens are
+  nearly tied, and the port then writes the original's second choice.
+- Conditions: verbatim mode, language given, each variant's recommended compute units,
+  scored as the Open ASR Leaderboard scores (its normalizers and alignment), on an M5 Pro
+  Mac in December 2026.
+- The subsets are small: 100 to 250 utterances per English set, two Earnings-22 sessions,
+  50 utterances per FLEURS language. They show that the conversions match the original, and
+  their intervals are wide (Nano on LibriSpeech clean: 0.74 to 1.52). Cohere's published
+  figures for the full sets lie inside those intervals wherever both exist.
+
+Intervals, tables per set and per language, and the method:
+[docs/evaluation.md](docs/evaluation.md).
 
 ## Use
 
@@ -207,8 +238,9 @@ settings are in [docs/research/11-precision-float16-ane.md](docs/research/11-pre
   on the Neural Engine.
 - **float16 variants are not always token-identical** to the original. Use an `-fp32`
   variant when exact agreement matters.
-- **No accuracy benchmark of the conversion** beyond agreement with the original on 57
-  cases. Cohere publishes the original models' accuracy on their model cards.
+- **The accuracy test uses subsets** of the public test sets (1,817 utterances). It shows
+  that the conversions match the original; for accuracy on the full sets, see the figures
+  Cohere publishes on the original models' cards.
 - Each 35 s window is processed as a whole, so the time for a short clip is the time for a
   full window.
 

@@ -24,7 +24,8 @@ its normalizers vendored in `ctk.eval.normalizers`:
 
 Against a reference result file, the score adds token identity (Wilson interval) and the flips: for each
 utterance whose tokens differ, the first differing step and the reference's top-two logit gap there (its
-`margins`), binned; a flip at a gap of at least `--flip-threshold` is "unexplained" and listed.
+`margins`), binned. Differences the runtime's guards cause are classified as such; a flip at a gap of at least
+`--flip-threshold`, and any other difference, is "unexplained" and listed.
 
 Rates are fractions. Intervals: 95% percentile bootstrap over the manifest's groups (`ctk.eval.stats`).
 """
@@ -51,6 +52,10 @@ EOS_ID = 3
 FLIP_BINS = ((0.0, 0.01, "<0.01"), (0.01, 0.1, "0.01-0.1"), (0.1, 0.3, "0.1-0.3"), (0.3, 0.5, "0.3-0.5"),
              (0.5, float("inf"), ">=0.5"))
 DEFAULT_FLIP_THRESHOLD = 0.5
+#: Differences the Swift runtime's guards explain (`TranscriptionOptions`); the reference has no guards.
+GUARD_KINDS = ("guard: short chunk padded", "guard: repetition stop", "guard: token budget")
+#: Chunks shorter than this many samples (1 s at 16 kHz) are padded by the runtime's first guard.
+PADDED_LENGTH = 16000
 
 SELFTEST_DIRS = (
     common.WORK_DIR / "experiments" / "evaluation" / "leaderboard_manifests",
@@ -113,9 +118,15 @@ def joined(texts: list[str]) -> str:
     return " ".join(stripped for text in texts if (stripped := (text or "").strip()))
 
 
-def build_units(manifest: formats.Manifest, results: formats.Results, target: formats.Results | None) -> list[Unit]:
+def build_units(manifest: formats.Manifest, results: formats.Results, target: formats.Results | None,
+                truth_tag: str | None = None) -> list[Unit]:
     """The scoring units of a manifest, with target and hypothesis texts. Hypotheses already have their brackets
-    removed per chunk (the leaderboard does so before it joins chunks)."""
+    removed per chunk (the leaderboard does so before it joins chunks). With `truth_tag`, the ground truth is the
+    utterance's `tags[truth_tag]` instead of `text` (FLEURS: `transcription`, its normalized column)."""
+
+    def truth(u: dict) -> str:
+        return u["tags"][truth_tag] if truth_tag else u["text"]
+
     missing = results.missing(manifest)
     if missing:
         raise SystemExit(f"{results.path}: no result for {len(missing)} of {len(manifest.utterances)} utterances, "
@@ -136,14 +147,14 @@ def build_units(manifest: formats.Manifest, results: formats.Results, target: fo
         elif u.get("parent_id") is not None:
             sessions.setdefault(u["parent_id"], []).append(u)
         else:
-            units.append(Unit(u["id"], u["language"], stratum, group, u["text"], hypothesis(u["id"]), [u["id"]]))
+            units.append(Unit(u["id"], u["language"], stratum, group, truth(u), hypothesis(u["id"]), [u["id"]]))
     for parent, chunks in sorted(sessions.items()):
         chunks.sort(key=lambda u: u["chunk_index"])
         if [u["chunk_index"] for u in chunks] != list(range(len(chunks))):
             raise SystemExit(f"{manifest.path}: the chunks of {parent} are not numbered 0, 1, 2, ...")
         first = chunks[0]
         units.append(Unit(parent, first["language"], stratum_name(manifest, first["language"]),
-                          first.get("group") or parent, first["text"],
+                          first.get("group") or parent, truth(first),
                           joined([hypothesis(u["id"]) for u in chunks]), [u["id"] for u in chunks]))
     return units
 
@@ -206,8 +217,12 @@ def first_difference(ours: dict, reference: dict) -> int | None:
     return None if len(a) == len(b) else min(len(a), len(b))
 
 
-def flip_of(utterance_id: str, ours: dict, reference: dict) -> dict:
-    """Where the tokens of one utterance first differ from the reference's, and the reference's gap there."""
+def flip_of(utterance_id: str, ours: dict, reference: dict, pads_short_audio: bool = False) -> dict:
+    """Where the tokens of one utterance first differ from the reference's, and the reference's gap there.
+
+    `kind` says what the difference is: `flip` (a different token, with the reference's gap), one of the Swift
+    runtime's guards (`GUARD_KINDS`: the chunk was padded to 1 s, or the repetition stop or token budget ended it,
+    none of which the reference does), `stopped early` without a guard, or different chunking."""
     for index, (a, b) in enumerate(zip(ours["chunks"], reference["chunks"])):
         if (a["start"], a["end"]) != (b["start"], b["end"]):
             return {"id": utterance_id, "chunk": index, "kind": "chunk bounds differ"}
@@ -215,10 +230,14 @@ def flip_of(utterance_id: str, ours: dict, reference: dict) -> dict:
         if step is None:
             continue
         flip = {"id": utterance_id, "chunk": index, "step": step}
+        if pads_short_audio and a["end"] - a["start"] < PADDED_LENGTH:
+            flip["kind"] = "guard: short chunk padded"
+            return flip
         sequence = a["token_ids"] + ([EOS_ID] if a["ended_with_eos"] else [])
         if step >= len(sequence):
-            # Ours stopped without the reference's next token: a guard or token limit ended it.
-            flip["kind"] = "stopped early"
+            # Ours stopped without the reference's next token.
+            flip["kind"] = ("guard: repetition stop" if a.get("repetition_detected")
+                            else "guard: token budget" if a.get("reached_token_limit") else "stopped early")
             return flip
         reference_sequence = b["token_ids"] + ([EOS_ID] if b["ended_with_eos"] else [])
         flip["ours"] = sequence[step]
@@ -241,6 +260,7 @@ def identity_and_flips(manifest: formats.Manifest, results: formats.Results, tar
                        threshold: float) -> tuple[dict, dict]:
     ids = [u["id"] for u in manifest.utterances]
     language = {u["id"]: u["language"] for u in manifest.utterances}
+    pads = "pad short audio on" in str(results.header.get("decoding", {}).get("guards", ""))
     tokens_equal = text_equal = normalized_equal = 0
     flips = []
     for utterance_id in ids:
@@ -253,16 +273,18 @@ def identity_and_flips(manifest: formats.Manifest, results: formats.Results, tar
         normalized_equal += (normalized(ours["text"], language[utterance_id], True)
                              == normalized(reference["text"], language[utterance_id], True))
         if not same_tokens:
-            flips.append(flip_of(utterance_id, ours, reference))
+            flips.append(flip_of(utterance_id, ours, reference, pads))
     bins = {label: 0 for _, _, label in FLIP_BINS}
     for flip in flips:
         if flip["kind"] == "flip":
             bins[next(label for low, high, label in FLIP_BINS if low <= flip["reference_gap"] < high)] += 1
-    unexplained = [f for f in flips if f["kind"] != "flip" or f["reference_gap"] >= threshold]
+    unexplained = [f for f in flips if f["kind"] not in GUARD_KINDS
+                   and (f["kind"] != "flip" or f["reference_gap"] >= threshold)]
     identity = {"n": len(ids), "tokens_equal": tokens_equal, "text_equal": text_equal,
                 "normalized_equal": normalized_equal, "rate": tokens_equal / len(ids),
                 "rate_ci95": list(stats.wilson(tokens_equal, len(ids)))}
-    return identity, {"threshold": threshold, "bins": bins, "unexplained": unexplained, "all": flips}
+    kinds = {kind: sum(f["kind"] == kind for f in flips) for kind in sorted({f["kind"] for f in flips})}
+    return identity, {"threshold": threshold, "bins": bins, "kinds": kinds, "unexplained": unexplained, "all": flips}
 
 
 def hush_score(manifest: formats.Manifest, results: formats.Results) -> dict:
@@ -272,46 +294,81 @@ def hush_score(manifest: formats.Manifest, results: formats.Results) -> dict:
             "rate_ci95": list(stats.wilson(len(with_words), n)), "ids": with_words}
 
 
-def score(manifest_path: Path, results_path: Path, target: str, flip_threshold: float = DEFAULT_FLIP_THRESHOLD) -> dict:
-    """The score object of plan section 6.5 for one result file."""
-    manifest = formats.load_manifest(manifest_path)
-    results = formats.load_results(results_path)
-    if results.header["manifest"]["sha256"] != manifest.sha256:
-        raise SystemExit(f"{results_path} was made from another version of {manifest_path}")
-    reference = None if target == "truth" else formats.load_results(Path(target))
-    if reference is not None and reference.header["manifest"]["sha256"] != manifest.sha256:
-        raise SystemExit(f"{target} was made from another version of {manifest_path}")
-    out = {"type": "score", "manifest": manifest.name, "manifest_sha256": manifest.sha256,
-           "results": str(results_path), "system": results.header["system"], "decoding": results.header["decoding"],
-           "target": "truth" if reference is None else f"reference:{target}", "normalizer": normalizers.NAME,
-           "text_field": manifest.header.get("source", {}).get("text_field"),
-           "errors": sum(1 for r in results.results.values() if r.get("error"))}
-    if manifest.header["set"] == "hush" and reference is None:
-        out["hush"] = hush_score(manifest, results)
-        return out
-    units = build_units(manifest, results, reference)
-    scored, excluded = count_errors(units, target_is_truth=reference is None)
-    out["excluded"] = [u.id for u in excluded]
-    out["sets"], out["aggregate"] = rate_table(scored)
-    if reference is not None:
-        out["identity"], out["flips"] = identity_and_flips(manifest, results, reference, flip_threshold)
+def score(manifest_paths: list[Path], results_paths: list[Path], targets: list[str],
+          flip_threshold: float = DEFAULT_FLIP_THRESHOLD, truth_tag: str | None = None) -> dict:
+    """The score object of plan section 6.5: one result file per manifest, each against its target (`truth` or a
+    reference result file of the same manifest). Several manifests are scored as one aggregate over all their sets
+    and languages; identity and flips are summed over them."""
+    if not (len(manifest_paths) == len(results_paths) == len(targets)):
+        raise SystemExit("give one result file and one target per manifest")
+    out = {"type": "score", "manifest": None, "manifest_sha256": [], "results": [str(p) for p in results_paths],
+           "system": None, "decoding": None, "target": None, "normalizer": normalizers.NAME, "text_field": [],
+           "errors": 0, "excluded": []}
+    units, identities, flip_sets = [], [], []
+    names = []
+    for manifest_path, results_path, target in zip(manifest_paths, results_paths, targets):
+        manifest = formats.load_manifest(manifest_path)
+        results = formats.load_results(results_path)
+        if results.header["manifest"]["sha256"] != manifest.sha256:
+            raise SystemExit(f"{results_path} was made from another version of {manifest_path}")
+        reference = None if target == "truth" else formats.load_results(Path(target))
+        if reference is not None and reference.header["manifest"]["sha256"] != manifest.sha256:
+            raise SystemExit(f"{target} was made from another version of {manifest_path}")
+        names.append(manifest.name)
+        out["manifest_sha256"].append(manifest.sha256)
+        out["system"], out["decoding"] = out["system"] or results.header["system"], out["decoding"] or results.header["decoding"]
+        out["target"] = "truth" if reference is None else "reference"
+        out["text_field"].append(manifest.header.get("source", {}).get("text_field"))
+        out["errors"] += sum(1 for r in results.results.values() if r.get("error"))
+        if manifest.header["set"] == "hush":
+            # No ground-truth text: the share of clips with words, and against the reference identity only.
+            if len(manifest_paths) > 1:
+                raise SystemExit("score HushBench on its own")
+            if reference is None:
+                out["hush"] = hush_score(manifest, results)
+        else:
+            scored, excluded = count_errors(build_units(manifest, results, reference, truth_tag),
+                                            target_is_truth=reference is None)
+            units += scored
+            out["excluded"] += [u.id for u in excluded]
+        if reference is not None:
+            identity, flips = identity_and_flips(manifest, results, reference, flip_threshold)
+            identities.append(identity)
+            flip_sets.append(flips)
+    out["manifest"] = "+".join(names)
+    if units:
+        out["sets"], out["aggregate"] = rate_table(units)
+    if identities:
+        n = sum(i["n"] for i in identities)
+        equal = sum(i["tokens_equal"] for i in identities)
+        out["identity"] = {"n": n, "tokens_equal": equal, "text_equal": sum(i["text_equal"] for i in identities),
+                           "normalized_equal": sum(i["normalized_equal"] for i in identities), "rate": equal / n,
+                           "rate_ci95": list(stats.wilson(equal, n))}
+        every = [f for flips in flip_sets for f in flips["all"]]
+        out["flips"] = {"threshold": flip_threshold,
+                        "bins": {label: sum(f["bins"][label] for f in flip_sets) for _, _, label in FLIP_BINS},
+                        "kinds": {k: sum(f["kinds"].get(k, 0) for f in flip_sets)
+                                  for k in sorted({k for f in flip_sets for k in f["kinds"]})},
+                        "unexplained": [f for flips in flip_sets for f in flips["unexplained"]], "all": every}
     return out
 
 
 def markdown(score_object: dict) -> str:
     """A short Markdown summary of a score object."""
-    lines = [f"Score of `{score_object['results']}` against {score_object['target']}", ""]
+    lines = [f"Score of {score_object['system']['variant']} ({score_object['decoding']['mode']}, language "
+             f"{score_object['decoding']['language']}) on {score_object['manifest']} against {score_object['target']}", ""]
     if "hush" in score_object:
         h = score_object["hush"]
         low, high = h["rate_ci95"]
         return "\n".join(lines + [f"Clips with words: {h['with_words']} of {h['n']} = {100 * h['rate']:.1f}% "
                                   f"({100 * low:.1f} to {100 * high:.1f})", ""])
-    lines += ["| Set | Unit | n | Tokens | S | D | I | Rate % | 95% interval |", "|---|---|---|---|---|---|---|---|---|"]
-    for name, s in score_object["sets"].items():
+    if "sets" in score_object:
+        lines += ["| Set | Unit | n | Tokens | S | D | I | Rate % | 95% interval |", "|---|---|---|---|---|---|---|---|---|"]
+    for name, s in score_object.get("sets", {}).items():
         lines.append(f"| {name} | {s['unit']} | {s['n']} | {s['ref_tokens']} | {s['sub']} | {s['del']} | {s['ins']} "
                      f"| {100 * s['rate']:.2f} | {100 * s['ci95'][0]:.2f} to {100 * s['ci95'][1]:.2f} |")
     for how in stats.AGGREGATES:
-        if how in score_object["aggregate"]:
+        if how in score_object.get("aggregate", {}):
             low, high = score_object["aggregate"][f"{how}_ci95"]
             lines.append(f"| **{how}** | | | | | | | {100 * score_object['aggregate'][how]:.2f} "
                          f"| {100 * low:.2f} to {100 * high:.2f} |")
@@ -321,7 +378,8 @@ def markdown(score_object: dict) -> str:
                       f"{100 * i['rate_ci95'][0]:.1f} to {100 * i['rate_ci95'][1]:.1f}); text equal {i['text_equal']}, "
                       f"normalized text equal {i['normalized_equal']}.",
                   "Flips by the reference's top-two gap: " + ", ".join(f"{k}: {v}" for k, v in f["bins"].items())
-                  + f". Unexplained (gap >= {f['threshold']} or not a plain flip): {len(f['unexplained'])}."]
+                  + f". Kinds: {f['kinds']}. Unexplained (gap >= {f['threshold']}, or neither a flip nor a guard): "
+                  + f"{len(f['unexplained'])}."]
         for flip in f["all"]:
             lines.append(f"- {json.dumps(flip, ensure_ascii=False)}")
     return "\n".join(lines) + "\n"
@@ -397,11 +455,14 @@ def selftest(folders: tuple[Path, ...] = SELFTEST_DIRS) -> bool:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--selftest", action="store_true", help="reproduce the leaderboard's saved scores")
-    parser.add_argument("--manifest", type=Path)
-    parser.add_argument("--results", type=Path)
-    parser.add_argument("--target", default="truth", help="`truth`, or a reference result file of the same manifest")
+    parser.add_argument("--manifest", type=Path, nargs="+", help="one or more manifests, scored as one aggregate")
+    parser.add_argument("--results", type=Path, nargs="+", help="one result file per manifest")
+    parser.add_argument("--target", nargs="+", default=["truth"],
+                        help="`truth`, or one reference result file per manifest")
     parser.add_argument("--flip-threshold", type=float, default=DEFAULT_FLIP_THRESHOLD,
                         help="reference top-two gap at or above which a flip is unexplained")
+    parser.add_argument("--truth-tag", help="score against the utterances' tags[NAME] instead of their text "
+                        "(FLEURS: transcription, the normalized column)")
     parser.add_argument("--json", type=Path, help="write the score object here")
     parser.add_argument("--markdown", type=Path, help="write the Markdown summary here")
     args = parser.parse_args()
@@ -409,7 +470,10 @@ def main() -> None:
         sys.exit(0 if selftest() else 1)
     if args.manifest is None or args.results is None:
         parser.error("--manifest and --results are required without --selftest")
-    result = score(args.manifest, args.results, args.target, args.flip_threshold)
+    targets = args.target * len(args.manifest) if args.target == ["truth"] else args.target
+    result = score(args.manifest, args.results, targets, args.flip_threshold, args.truth_tag)
+    if args.truth_tag:
+        result["text_field"] = [f"tags.{args.truth_tag}"] * len(args.manifest)
     summary = markdown(result)
     print(summary)
     if args.json:

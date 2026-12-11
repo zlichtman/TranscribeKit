@@ -42,9 +42,31 @@ What the columns mean:
   count, so plan for about the variant's size on top. `2b-fp16` shows more than the others
   because Core ML holds 1.9 GB of GPU memory of its own for that model.
 
-Not measured yet: word error rates on public benchmarks (only agreement with the reference
-has been measured), any iPhone or iPad, Macs other than the one above, and audio much longer
+Not measured yet: any iPhone or iPad, Macs other than the one above, and audio much longer
 than 84 s.
+
+## Accuracy against the original models
+
+| | Nano, original (PyTorch) | `nano-fp32` | `nano-fp16` | 2B, original (PyTorch) | `2b-fp32` | `2b-fp16` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| LibriSpeech test-clean (250) | 1.09 | 1.09 | 1.09 | 0.99 | 0.99 | 0.99 |
+| LibriSpeech test-other (250) | 2.55 | 2.55 | 2.55 | 2.13 | 2.13 | 2.13 |
+| AMI, Earnings-22, Monsoon, VoxPopuli (mean) | 6.75* | 4.62 | 4.61 | 3.63 | 3.63 | 3.62 |
+| FLEURS, 14 languages (50 each) | 4.25 | 4.25 | 4.26 | 2.96 | 2.96 | 2.96 |
+| Same tokens as the original | | 1,815 of 1,817 | 1,806 of 1,817 | | 1,817 of 1,817 | 1,813 of 1,817 |
+
+Word error rate in percent (character error rate for Chinese, Japanese and Korean) on fixed
+subsets of public test sets, 1,817 utterances and 5.3 hours in all; verbatim mode, language
+given, recommended compute units; scored as the Open ASR Leaderboard scores (its normalizers
+and alignment). The subsets are small, so the intervals are wide; for accuracy on the full
+sets, see the original models' cards.
+
+Every token difference of a float16 variant is at a step where the original model's two best
+tokens are within 0.013 logits of each other, and the variant then writes the original's
+second choice. \*The original Nano model falls into a repetition loop on one AMI utterance.
+The Core ML variants stop it with the runtime's repetition guard, which is the two
+differences of `nano-fp32`; with the guard off they reproduce the original exactly.
+Intervals, per-set tables and the method are in the Swift package's `docs/evaluation.md`.
 
 Files per variant:
 

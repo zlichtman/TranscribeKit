@@ -1,9 +1,15 @@
-# 15. Teardown of existing ports of Cohere Transcribe 2
+# 15. Survey of existing ports of Cohere Transcribe 2
 
-Researcher report. Scope: every public port of `CohereLabs/cohere-transcribe-2.0` and
-`cohere-transcribe-2.0-nano` (and of `cohere-transcribe-03-2026` where it teaches
-something), read from model cards, file listings, Core ML `metadata.json` files and
-published source. No third-party weights were downloaded and no third-party code was run.
+Research report. Scope: every public port of `CohereLabs/cohere-transcribe-2.0` and
+`cohere-transcribe-2.0-nano` that we found (and of `cohere-transcribe-03-2026` where it
+teaches something), read from model cards, file listings, Core ML `metadata.json` files
+and published source. No third-party weights were downloaded and no third-party code was
+run.
+
+Read it as a dated snapshot, not as a ranking. Everything was read on 2026-12-09 and
+2026-12-10. The figures quoted for other projects are their own, measured under their own
+conditions, and were not reproduced here. Projects change, so check their pages for the
+current state. If something here is wrong about your project, please open an issue.
 
 ## Status
 
@@ -53,7 +59,7 @@ Scratch: `work.nosync/experiments/existing-ports/` (`hub/` cards, listings and s
 files per repo; `hub_refresh/` the refreshed search; `gh/` GitHub metadata; `scripts/`
 fetch and graph-reading helpers; `exp/` my own experiments; `notes/` working notes).
 
-## Per-port teardown
+## Per-port notes
 
 ### BuilderHelm (`BuilderHelm/Cohere-Transcribe-2-CoreML`, `-Nano-CoreML`): conversion code public
 
@@ -685,7 +691,7 @@ means either the ANE keeps the square/mean wider than fp16 or the affected rows 
 little to the output; UNVERIFIED, and not something to rely on across ANE generations.
 Recommendation: max-scale every RMSNorm input (clamped scale), square with `mul`.
 
-## Recommendations for our export and runtime (from this teardown)
+## Recommendations for our export and runtime (from this survey)
 
 1. RMSNorm: `m = max(max|x|, 1e-4)`; `y = x/m`; `mean(y*y)` (mul) `+ eps/m^2` (or clip);
    `rsqrt`; `* y * w`. Never `pow`; avoid coremltools' `aten::rms_norm` path (unclamped).
