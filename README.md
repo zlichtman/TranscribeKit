@@ -15,7 +15,9 @@ and check every stage of the port against them.
 - Audio of any length and any format AVFoundation reads. It is resampled to 16 kHz mono and
   cut into windows of at most 35 s, as the original model's processor does.
 - Live dictation: text that updates while audio is still arriving.
-- The library has no third-party dependencies.
+- The library has no third-party dependencies. (The package's command-line tools use
+  swift-argument-parser. SwiftPM fetches it, but it is neither built nor linked for an app
+  that uses only the library.)
 
 Original models:
 [CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and
@@ -53,9 +55,11 @@ Requirements: macOS 15 or later on Apple silicon, Swift 6. iOS 18 is a build tar
 package, but no variant has been measured on a device yet.
 
 1. Add the package. In Xcode: File, Add Package Dependencies, and paste
-   `https://github.com/zlichtman/TranscribeKit`. In a `Package.swift`:
+   `https://github.com/zlichtman/TranscribeKit`; the app's deployment target must be
+   iOS 18, macOS 15 or later. In a `Package.swift`:
 
    ```swift
+   platforms: [.macOS(.v15), .iOS(.v18)],   // or later; the build fails without this line
    dependencies: [
        .package(url: "https://github.com/zlichtman/TranscribeKit", branch: "main"),
    ],
