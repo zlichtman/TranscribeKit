@@ -42,7 +42,7 @@ This page describes the state after the fixes for all three.
 > (excluded from backups) and used from there on every later launch, with no network:
 >
 > ```swift
-> let store = HuggingFaceModelStore(repository: "HF-OWNER/HF-REPOSITORY",
+> let store = HuggingFaceModelStore(repository: "Pentode/cohere-transcribe-2.0-coreml",
 >                                   revision: "<commit>")   // a full commit hash pins the files
 > let transcriber = try await Transcriber(model: "nano-fp16", store: store) { progress in
 >     if let download = progress.download { print(Int(download.fractionCompleted * 100), "%") }
@@ -79,8 +79,8 @@ This page describes the state after the fixes for all three.
 > From the command line (`HF_TOKEN` in the environment for a private repository):
 >
 > ```sh
-> transcribekit-cli clip.wav --model nano-fp16 --repo HF-OWNER/HF-REPOSITORY --language en
-> transcribekit-cli download --model nano-fp16 --repo HF-OWNER/HF-REPOSITORY [--update]
+> transcribekit-cli clip.wav --model nano-fp16 --repo Pentode/cohere-transcribe-2.0-coreml --language en
+> transcribekit-cli download --model nano-fp16 --repo Pentode/cohere-transcribe-2.0-coreml [--update]
 > ```
 
 (The README's "Models are not downloaded automatically yet" limitation would then go.)
@@ -1060,6 +1060,29 @@ tests run the real tool.
 Unchanged from the first pass (one GET of `config.json` of the Nano model at its pinned revision).
 No network was used since.
 
+### Against the published repository
+
+2026-12-11, one Mac (M5 Pro, macOS 27.2.1), `transcribekit-cli` built from the current code,
+no token, `--models-dir` on a scratch folder. The repository is
+`Pentode/cohere-transcribe-2.0-coreml` at commit `e45ea5e8b3aaf97669617f4928399800e4c24aa3`:
+75 files, 15.43 GB, each compared with the local release folder after the upload (36 large
+files by the SHA-256 the Hub reports, 39 small ones by git blob hash).
+
+| What | Result |
+| --- | --- |
+| `download --model nano-fp16`, first time | 26 s for 888 MB; the version folder equals the local release folder (`diff -r`) |
+| The same again, with `HF_ENDPOINT` pointing at a closed port | returns the folder at once: no network needed |
+| Transcribing `en_us-1671` with `--model nano-fp16 --repo ...` | the PyTorch reference's text |
+| `download --model nano-fp32`, killed (`kill -9`) at 358 MB of 1.77 GB, then run again | the partial weight file (about 450 MB) was kept; the second run continued from it and finished in 34 s; equal to the local folder |
+| `--revision` with the commit hash, fresh models folder | 24 s; equal to the local folder; offline it returns the folder; an unknown commit offline is refused ("No network connection") |
+| `download --update` with nothing changed | "up to date", no download, still one version on disk |
+| `download --model 2b-fp16` and `2b-fp32` | 105 s for 4.26 GB and 227 s for 8.51 GB; both equal to the local folders |
+| `download` while the repository was still private, no token | refused: "Access to ... was denied. Check the access token ..."; exit code 1 |
+
+So redirects, the commit header, ranges and resuming behave on Hugging Face's servers as the
+local test server simulated them. Not tried: a token (private or gated repository), an iPhone,
+a slow or failing connection other than the kill.
+
 ### Follow-up: the pinned marker (after ab49a07)
 
 Changes:
@@ -1129,8 +1152,9 @@ Intermittent failures seen in this follow-up, stated plainly:
 - **Not this round** (decided): background URLSession downloads, a cellular-data option, testing
   on an iPhone (jetsam limits, data protection while locked, suspension mid-download, the backup
   exclusion as iCloud sees it).
-- **The real repository** does not exist yet. Hugging Face's content servers (redirects, ETags,
-  compression) were only simulated; private and gated repositories were not tried.
+- **Private and gated repositories** were not tried with a token. Against the published
+  repository while it was still private, a download without a token was refused with the
+  access-denied message, as intended (see "Against the published repository").
 - **Durability after a power loss**: reasoned (barrier syncs before the receipt and the refs), not
   tested.
 - **Damage that keeps a file's size** in an installed version is not detected by the local check

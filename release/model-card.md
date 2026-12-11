@@ -77,11 +77,19 @@ Files per variant:
 Requirements: macOS 15 or later on Apple silicon (iOS 18 is a build target of the package,
 but no variant has been measured on an iPhone or iPad yet).
 
-1. Add the Swift package to your project (**placeholder URL**, the package is not published
-   yet):
+1. Add the Swift package to your project. In Xcode: File, Add Package Dependencies, and
+   paste `{{PACKAGE_URL}}`. In a `Package.swift`:
 
    ```swift
-   .package(url: "{{PACKAGE_URL}}", branch: "main")
+   platforms: [.macOS(.v15), .iOS(.v18)],   // or later; the build fails without this line
+   dependencies: [
+       .package(url: "{{PACKAGE_URL}}", branch: "main"),
+   ],
+   targets: [
+       .target(name: "YourApp", dependencies: [
+           .product(name: "TranscribeKit", package: "TranscribeKit"),
+       ]),
+   ]
    ```
 
 2. Transcribe. The library downloads the variant from this repository the first time it is
@@ -142,8 +150,9 @@ the source model and revision, and the export options recorded in each model.
   variant when exact agreement matters.
 - **Measured on one Mac only** (see Variants). No iPhone, iPad or other Mac has been
   measured.
-- **No accuracy benchmark** of the conversion yet beyond agreement with the reference on 57
-  cases. Cohere publishes the original models' accuracy on their model cards.
+- **The accuracy test uses subsets** of the public test sets (1,817 utterances, see above).
+  It shows that the conversions match the original; for accuracy on the full sets, see the
+  figures Cohere publishes on the original models' cards.
 - The limitations of the original models apply: see Cohere's model cards (short clips with
   language detection, code-switching on Nano, no diarization, no streaming).
 - Fixed window: each 35 s window is processed as a whole; latency grows with the length of

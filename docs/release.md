@@ -5,8 +5,12 @@ library with its conversion scripts (GitHub), without publishing anything. This 
 parts: **for the owner** (decisions, commands, checklist) and **the engineering report**
 (what `ctk.package` does, the proof that packaged models work, sizes and timings).
 
-Nothing has been uploaded, no account was created, nothing was written to any network
-service. The license findings are in `docs/research/08-license.md` (not legal advice).
+**Published on 2026-12-11**, with the owner's go-ahead for each step: the code at
+`https://github.com/zlichtman/TranscribeKit`, and the models at
+`https://huggingface.co/Pentode/cohere-transcribe-2.0-coreml` (commit `e45ea5e8`, all four
+variants, 15.43 GB, compared file by file with the local release folder and then downloaded
+again through the library). What follows is the guide as it was written before, kept for the
+next release. The license findings are in `docs/research/08-license.md` (not legal advice).
 
 ## Status
 

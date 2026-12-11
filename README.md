@@ -9,11 +9,6 @@ and check every stage of the port against them.
 > Cohere Labs. "Cohere" is a trademark of Cohere Inc. and is used here only to identify the
 > models this software runs.
 
-> **Status, December 2026.** The code is complete and tested on a Mac. The converted models
-> are not published yet, so the examples below that download a model do not work yet.
-> Until they are up, convert the models yourself (see "Converting the models yourself") and
-> load them from a folder with `Transcriber(modelDirectory:)`.
-
 - 14 languages: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese,
   Korean, Polish, Portuguese, Spanish, Vietnamese. The language can be given or detected.
 - Verbatim or clean transcripts, with punctuation and capitalization.
@@ -31,9 +26,9 @@ both Apache 2.0.
 
 ## Models
 
-Each variant is one model at one precision. The converted models will be published
-separately on Hugging Face. They are not up yet: `HF-OWNER/HF-REPOSITORY` in the examples
-stands for that repository.
+Each variant is one model at one precision. The converted models are on Hugging Face, at
+[Pentode/cohere-transcribe-2.0-coreml](https://huggingface.co/Pentode/cohere-transcribe-2.0-coreml),
+and the library downloads the variant you name from there the first time it is needed.
 
 | Variant | Size | Same tokens as the PyTorch original | Speed | App memory |
 | --- | --- | --- | --- | --- |
@@ -121,7 +116,7 @@ package, but no variant has been measured on a device yet.
    ```swift
    import TranscribeKit
 
-   let store = HuggingFaceModelStore(repository: "HF-OWNER/HF-REPOSITORY")
+   let store = HuggingFaceModelStore(repository: "Pentode/cohere-transcribe-2.0-coreml")
 
    // Load once and reuse. Loading takes a second or more; transcribing is fast.
    let transcriber = try await Transcriber(model: "nano-fp16", store: store)
@@ -140,7 +135,7 @@ package, but no variant has been measured on a device yet.
 From the command line:
 
 ```sh
-swift run -c release transcribekit-cli speech.wav --model nano-fp16 --repo HF-OWNER/HF-REPOSITORY --language en
+swift run -c release transcribekit-cli speech.wav --model nano-fp16 --repo Pentode/cohere-transcribe-2.0-coreml --language en
 ```
 
 ### Downloading models
@@ -170,7 +165,7 @@ swift run -c release transcribekit-cli speech.wav --model nano-fp16 --repo HF-OW
 - You can also fetch a variant folder yourself and load it from there:
 
   ```sh
-  hf download HF-OWNER/HF-REPOSITORY --include "nano-fp16/*" --local-dir ./models
+  hf download Pentode/cohere-transcribe-2.0-coreml --include "nano-fp16/*" --local-dir ./models
   ```
 
   ```swift
@@ -232,8 +227,9 @@ settings are in [docs/research/11-precision-float16-ane.md](docs/research/11-pre
 - **Transcription only.** The original models can also give word-level timestamps; that is
   not converted yet. The detected language is not returned.
 - **Downloads run only while the app is in the foreground.** There are no background
-  downloads and no option to avoid cellular data yet, and the download has not been tried
-  against the published repository, which does not exist yet.
+  downloads and no option to avoid cellular data yet. Downloading from the published
+  repository has been tried on a Mac only (all four variants, an interrupted download, a
+  pinned commit), and not with a private repository and a token.
 - **iPhone and iPad are untested.** The package builds for iOS 18, but nothing has been
   measured on a device. `2b-fp16` is not suited to phones: its 3.7 GB encoder does not run
   on the Neural Engine.
