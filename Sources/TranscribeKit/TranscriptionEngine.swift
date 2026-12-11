@@ -31,6 +31,9 @@ package final class TranscriptionEngine {
         }
         // `.recommended` becomes the variant's runtime setting for this platform, or the platform default.
         let computeUnits = computeUnits.resolved(for: folder.configuration)
+        // Core ML stops the process when the GPU path runs out of address space (an iPhone app has little): refuse
+        // such a load with an error instead.
+        try AddressSpace.checkRoomForGPU(folder, computeUnits)
         let (models, timings) = try await CoreMLModels.load(folder, computeUnits: computeUnits,
                                                              compiledModelCache: compiledModelCache, progress: reporter)
         let engine = try TranscriptionEngine(folder: folder, computeUnits: computeUnits, models: models,

@@ -166,8 +166,23 @@ struct RecommendedComputeUnitsTests {
             == ModelComputeUnits(encoder: .cpuAndGPU, crossKV: .cpuAndNeuralEngine, decoder: .cpuAndNeuralEngine),
             "the encoder, not named, takes the macOS default")
         let ios = recommended.resolved(for: config, platform: "ios")
-        #expect(ios.decoder == .cpuAndGPU)
-        #expect(ios.encoder == Transcriber.Configuration.platformDefault.encoderComputeUnits)
+        // The encoder, not named for iOS, takes the platform default; where that is the GPU (this test on a Mac),
+        // iOS gets the Neural Engine instead.
+        #expect(ios.encoder == .cpuAndNeuralEngine)
+        // On iOS a recommended GPU is not followed (Core ML's GPU path needs more address space than an iPhone app
+        // has): the Neural Engine takes its place for float16, the CPU for float32.
+        #expect(config.precision == "fp16" && ios.decoder == .cpuAndNeuralEngine)
+        let float32 = try VariantConfiguration(data: Data(Self.config(
+            runtime: #"{"ios": {"encoder": "gpu", "crosskv": "all", "decoder": "cpu"}}"#)
+            .replacingOccurrences(of: #""precision": "fp16""#, with: #""precision": "fp32""#).utf8))
+        #expect(float32.precision == "fp32")
+        #expect(recommended.resolved(for: float32, platform: "ios")
+            == ModelComputeUnits(encoder: .cpuOnly, crossKV: .cpuOnly, decoder: .cpuOnly))
+        // On a Mac the same recommendation is followed, and on iOS the GPU asked for explicitly is kept.
+        #expect(recommended.resolved(for: config, platform: "macos").decoder == .cpuAndNeuralEngine)
+        let askedFor = ModelComputeUnits(encoder: .cpuAndGPU, crossKV: .recommended, decoder: .all)
+            .resolved(for: config, platform: "ios")
+        #expect(askedFor.encoder == .cpuAndGPU && askedFor.decoder == .all)
         // Explicit units win over the config.
         let explicit = ModelComputeUnits(encoder: .cpuOnly, crossKV: .recommended, decoder: .all)
         #expect(explicit.resolved(for: config, platform: "macos")
@@ -290,5 +305,56 @@ struct GuardTests {
         let round = try JSONDecoder().decode(ChunkTranscription.self, from: JSONEncoder().encode(
             ChunkTranscription(sampleRange: 0 ..< 5, text: "a", tokenIDs: [9], reachedTokenLimit: false, repetitionDetected: true)))
         #expect(round.repetitionDetected)
+    }
+}
+
+@Suite("Address space and the GPU")
+struct AddressSpaceTests {
+    @Test func measuresTheFreeAddressSpace() throws {
+        let free = try #require(AddressSpace.freeBytes())
+        // Any 64-bit process has gigabytes to spare when it starts; the exact figure depends on the system.
+        #expect(free > 1 << 30, "free address space: \(free)")
+        // Reserving address space makes the figure smaller by about that much.
+        let size = 512 << 20
+        let reserved = try #require(mmap(nil, size, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0))
+        try #require(reserved != MAP_FAILED)
+        defer { munmap(reserved, size) }
+        let after = try #require(AddressSpace.freeBytes())
+        #expect(after < free && free - after >= UInt64(size) / 2, "before \(free), after \(after)")
+    }
+
+    @Test func refusesAGPULoadThatHasNoRoom() throws {
+        // A variant folder whose encoder weighs 1 MB and whose other models weigh nothing.
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TranscribeKitTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let variant = try ModelFolderTests.makeFolder(compiled: true)
+        defer { try? FileManager.default.removeItem(at: variant) }
+        let weights = variant.appendingPathComponent("AudioEncoder.mlmodelc/weights", isDirectory: true)
+        try FileManager.default.createDirectory(at: weights, withIntermediateDirectories: true)
+        try Data(count: 1 << 20).write(to: weights.appendingPathComponent("weight.bin"))
+        let folder = try ModelFolder(directory: variant)
+
+        let onGPU = ModelComputeUnits(encoder: .cpuAndGPU, crossKV: .cpuAndNeuralEngine, decoder: .cpuOnly)
+        let needed = AddressSpace.bytesNeededOnGPU(folder, onGPU)
+        #expect(needed >= (1 << 20) * AddressSpace.gpuBytesPerWeightByte)
+        // Enough room, or no way to measure it: the load goes ahead.
+        try AddressSpace.checkRoomForGPU(folder, onGPU, free: needed)
+        try AddressSpace.checkRoomForGPU(folder, onGPU, free: nil)
+        // Too little room: an error that says so, not a stopped process.
+        #expect {
+            try AddressSpace.checkRoomForGPU(folder, onGPU, free: needed - 1)
+        } throws: { error in
+            guard case .modelLoadingFailed(_, let reason)? = error as? TranscriptionError else { return false }
+            return reason.contains("address space") && reason.contains("Neural Engine")
+        }
+        // Nothing on the GPU: nothing to check, however little room there is.
+        let offGPU = ModelComputeUnits(encoder: .cpuAndNeuralEngine, crossKV: .cpuAndNeuralEngine, decoder: .cpuOnly)
+        #expect(AddressSpace.bytesNeededOnGPU(folder, offGPU) == 0)
+        try AddressSpace.checkRoomForGPU(folder, offGPU, free: 0)
+        // `all` may end up on the GPU, so it is checked like the GPU.
+        #expect(AddressSpace.bytesNeededOnGPU(
+            folder, ModelComputeUnits(encoder: .all, crossKV: .cpuOnly, decoder: .cpuOnly)) == needed)
     }
 }

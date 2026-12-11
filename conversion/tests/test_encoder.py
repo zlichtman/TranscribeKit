@@ -303,6 +303,8 @@ def test_default_recipes():
                 assert set(platform.values()) <= set(recipes.UNIT_NAMES)
             if precision == "fp32":  # float32 cannot run on the Neural Engine
                 assert all("ne" not in platform.values() for platform in runtime.values())
+            # The GPU is not usable on iOS (docs/benchmarks.md, "On an iPhone").
+            assert not {"gpu", "all"} & set(runtime["ios"].values())
     assert recipes.encoder_recipe("2b", "fp16")["ffn_scale"] == 32.0
     with pytest.raises(ValueError):
         recipes.encoder_recipe("nano", "int8")

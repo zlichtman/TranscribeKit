@@ -43,8 +43,9 @@ public actor Transcriber {
         /// The library's own choice for this platform, used for each model whose variant recommends nothing. On
         /// macOS the encoder and CrossKV run on the CPU and GPU and the decoder on the CPU (measured on an M5 Pro:
         /// the GPU runs the encoder about twice as fast as the Neural Engine, and a decoder step is fastest on the
-        /// CPU). On iOS the encoder and CrossKV run on the CPU and Neural Engine and the decoder on the CPU; these
-        /// are provisional until measured on devices.
+        /// CPU). On iOS the encoder and CrossKV run on the CPU and Neural Engine and the decoder on the CPU. The GPU
+        /// is never chosen by default on iOS, also not when a variant recommends it: Core ML's GPU path needs more
+        /// address space than an iPhone app has (docs/benchmarks.md).
         public static var platformDefault: Configuration {
             #if os(macOS)
             Configuration(encoderComputeUnits: .cpuAndGPU, crossKVComputeUnits: .cpuAndGPU, decoderComputeUnits: .cpuOnly)

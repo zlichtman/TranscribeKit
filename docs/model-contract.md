@@ -262,6 +262,12 @@ absent. The best setting differs between variants: for example `2b-fp16` matches
 reference in every case with the encoder on the GPU and the decoder on the Neural Engine,
 but not with the decoder on the CPU.
 
+For `ios` a conversion names `ne` (float16 variants) or `cpu` (float32 variants), never the
+GPU: Core ML's GPU path needs more address space than an iPhone app has and stops the app
+when it runs out (docs/benchmarks.md, "On an iPhone"). The Swift runtime does not follow a
+`gpu` or `all` given for `ios` either, since variants published before this was found name
+it: it uses `ne` for a float16 variant and `cpu` for a float32 one.
+
 In Swift this is `ComputeUnits.recommended`, the default for all three models; a caller's
 own choice for a model overrides it. A unit name the runtime does not know makes the
 variant folder invalid. Platforms and model keys it does not know are ignored, so that a

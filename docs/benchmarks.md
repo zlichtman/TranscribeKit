@@ -143,9 +143,44 @@ let configuration = Transcriber.Configuration(
     encoderComputeUnits: .cpuAndGPU, crossKVComputeUnits: .cpuAndGPU, decoderComputeUnits: .cpuOnly)
 ```
 
+## On an iPhone
+
+Tried on 2026-12-11 on one device, an iPhone 16 Pro Max (iPhone17,2, 8 GB) with iOS 27.3, with
+the demo app's benchmark over the same 28 clips. This is a finding about what does not work,
+with one measurement; the Neural Engine path, which is the one to use, is not measured yet.
+
+- **The GPU cannot be used.** Two failures, both ending the app without an error that code
+  could catch:
+  - `nano-fp32` (encoder and CrossKV on the GPU, as its `config.json` named for iOS) stopped
+    the app during the first prediction of the encoder, in an assertion inside Core ML's GPU
+    code: `createMemrefHeap: newHeapWithDescriptor returned nil (size=143360000,
+    manualPlacement=1)`.
+  - `nano-fp16` with all three models on the GPU loaded (13.5 s) and made one full pass: 28
+    of 28 clips with the reference's tokens, 7.6 times real time (encoder 230 ms per window,
+    26 ms per decoder step), footprint 0.25 GB. In the next pass the app ended with
+    `std::bad_alloc`, thrown while text was being drawn, not in the model.
+- **The cause is address space, not memory.** Both crash reports show an address space of
+  395 GB of which 385 GB is one reserved guard region, and 7.5 to 7.7 GB of mapped files:
+  about 10 GB is usable and it was used up. The footprint was small throughout (0.25 GB,
+  with 3.3 GB still available to the app).
+- **Where the mapped files come from**, seen with `vmmap` on the Mac: on the GPU, Core ML
+  maps scratch files of 64 MB each (`payload-*.bin`, unlinked temporary files). For
+  `nano-fp16` with all three models on the GPU there are 135 of them, 8.6 GB, from loading
+  on and constant over passes. With all three models on the Neural Engine the process maps
+  0.25 GB in all. A Mac has the address space for either; an iPhone app does not.
+- **What the library does about it**: on iOS it never resolves `recommended` to the GPU
+  (float16 goes to the Neural Engine, float32 to the CPU), and before loading a model on
+  the GPU it measures the free address space and refuses a load that needs more than is
+  free, counting 10 bytes of address space per byte of weights on the GPU (the measured
+  ratio is 9.7).
+- Not measured: `nano-fp16` on the Neural Engine on the phone (it loaded and transcribed
+  there, no figures), any float32 variant on the phone's CPU, whether an app with more
+  address space (the Extended Virtual Addressing capability) can use the GPU, and any other
+  iPhone or iPad.
+
 ## Not measured
 
-- Any iPhone or iPad, and any other Mac.
+- Speed and memory on an iPhone or iPad (see above), and any other Mac.
 - Audio much longer than 84 s.
 - A fully idle machine.
 

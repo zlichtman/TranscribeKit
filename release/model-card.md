@@ -42,8 +42,8 @@ What the columns mean:
   count, so plan for about the variant's size on top. `2b-fp16` shows more than the others
   because Core ML holds 1.9 GB of GPU memory of its own for that model.
 
-Not measured yet: any iPhone or iPad, Macs other than the one above, and audio much longer
-than 84 s.
+Not measured yet: Macs other than the one above, speed on an iPhone or iPad, and audio much
+longer than 84 s.
 
 ## Accuracy against the original models
 
@@ -148,8 +148,12 @@ the source model and revision, and the export options recorded in each model.
 - **float16 variants are not always token-identical** to the original: at near-ties (see
   above) rounding can choose the other of two almost equally likely tokens. Use an `-fp32`
   variant when exact agreement matters.
-- **Measured on one Mac only** (see Variants). No iPhone, iPad or other Mac has been
-  measured.
+- **Measured on one Mac only** (see Variants). No other Mac has been measured.
+- **On an iPhone, use `nano-fp16` on the Neural Engine.** Core ML's GPU path needs more
+  address space than an iPhone app has and stops the app when it runs out (seen on an
+  iPhone 16 Pro Max with iOS 27.3). The `runtime.ios` entries of `nano-fp32`, `2b-fp16` and
+  `2b-fp32` in this repository still name the GPU; TranscribeKit does not follow them on iOS.
+  Speed on a phone has not been measured.
 - **The accuracy test uses subsets** of the public test sets (1,817 utterances, see above).
   It shows that the conversions match the original; for accuracy on the full sets, see the
   figures Cohere publishes on the original models' cards.

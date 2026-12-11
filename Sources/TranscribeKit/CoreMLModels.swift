@@ -16,6 +16,11 @@ package struct ModelComputeUnits: Hashable, Sendable, CustomStringConvertible {
 
     /// Every `.recommended` replaced: by the variant's `runtime` setting for `platform` when it names that model,
     /// otherwise by the library's platform default. Units given explicitly are kept.
+    ///
+    /// On iOS a recommendation of the GPU (`gpu` or `all`) is not followed, whoever makes it: the Neural Engine
+    /// takes its place for a float16 variant and the CPU for a float32 one (the Neural Engine runs float16 only).
+    /// Core ML's GPU path needs more address space than an iPhone app has and stops the app when it runs out
+    /// (`AddressSpace`); the variants published before this was measured name the GPU for iOS.
     package func resolved(for configuration: VariantConfiguration,
                           platform: String = VariantConfiguration.currentPlatform) -> ModelComputeUnits {
         let fallback = Transcriber.Configuration.platformDefault
@@ -23,7 +28,10 @@ package struct ModelComputeUnits: Hashable, Sendable, CustomStringConvertible {
         func resolve(_ units: ComputeUnits, _ model: VariantConfiguration.RuntimeModel, _ platformDefault: ComputeUnits)
             -> ComputeUnits
         {
-            units != .recommended ? units : recommended[model] ?? platformDefault
+            guard units == .recommended else { return units }
+            let choice = recommended[model] ?? platformDefault
+            guard platform == "ios", choice == .cpuAndGPU || choice == .all else { return choice }
+            return configuration.precision == "fp16" ? .cpuAndNeuralEngine : .cpuOnly
         }
         return ModelComputeUnits(encoder: resolve(encoder, .encoder, fallback.encoderComputeUnits),
                                  crossKV: resolve(crossKV, .crossKV, fallback.crossKVComputeUnits),

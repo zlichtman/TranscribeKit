@@ -45,31 +45,38 @@ DECODER_RECIPES: dict[tuple[str, str], dict] = {
 
 #: `config.json` "runtime": compute units per platform for encoder, crosskv, decoder
 #: (`cpu`, `gpu`, `ne`, `all`). macOS values are measured with `ctk-parity` (token parity
-#: first, then speed); iOS values are PROVISIONAL (not measured on a device yet).
+#: first, then speed).
+#:
+#: iOS values never name the GPU: Core ML's GPU path needs more address space than an iPhone
+#: app has and stops the app when it runs out (found on an iPhone 16 Pro Max with iOS 27.3,
+#: docs/benchmarks.md, "On an iPhone"). The variants published on 2026-12-11 were built
+#: before that and name the GPU for three of the four; the Swift runtime does not follow a
+#: `gpu` or `all` for iOS, whatever a config says. Speed on iOS is not measured yet.
 RUNTIME: dict[tuple[str, str], dict] = {
     # float32 cannot run on the Neural Engine. macOS: 57/57 token-equal with these units
-    # (docs/swift-runtime.md, docs/2b-rollout.md); iOS: provisional, same as macOS.
+    # (docs/swift-runtime.md, docs/2b-rollout.md); iOS: the CPU, the only place left.
     ("nano", "fp32"): {
         "macos": {"encoder": "gpu", "crosskv": "gpu", "decoder": "cpu"},
-        "ios": {"encoder": "gpu", "crosskv": "gpu", "decoder": "cpu"},
+        "ios": {"encoder": "cpu", "crosskv": "cpu", "decoder": "cpu"},
     },
     ("2b", "fp32"): {
         "macos": {"encoder": "gpu", "crosskv": "gpu", "decoder": "cpu"},
-        "ios": {"encoder": "gpu", "crosskv": "gpu", "decoder": "cpu"},
+        "ios": {"encoder": "cpu", "crosskv": "cpu", "decoder": "cpu"},
     },
     # macOS measured (report 11, "Chosen recipes"): encoder on the GPU, CrossKV and decoder
     # on the Neural Engine: 56/57 token-equal, the miss being the 0.0006 near-tie; the
-    # decoder on the CPU flips a second near-tie (0.034). iOS PROVISIONAL (not measured on a
-    # device): everything on the Neural Engine, which gave 56/57 on the Mac.
+    # decoder on the CPU flips a second near-tie (0.034). iOS: everything on the Neural
+    # Engine, which gave 56/57 on the Mac and loads and transcribes on an iPhone 16 Pro Max.
     ("nano", "fp16"): {
         "macos": {"encoder": "gpu", "crosskv": "ne", "decoder": "ne"},
         "ios": {"encoder": "ne", "crosskv": "ne", "decoder": "ne"},
     },
     # macOS measured: 57/57 (docs/2b-rollout.md). The Neural Engine does not take the 3.7 GB
-    # float16 encoder, so the encoder stays on the GPU on iOS too (PROVISIONAL).
+    # float16 encoder (Core ML then runs it on the CPU), and the GPU is not usable on iOS, so
+    # this variant is not suited to phones; `ne` is what is left to name.
     ("2b", "fp16"): {
         "macos": {"encoder": "gpu", "crosskv": "ne", "decoder": "ne"},
-        "ios": {"encoder": "gpu", "crosskv": "ne", "decoder": "ne"},
+        "ios": {"encoder": "ne", "crosskv": "ne", "decoder": "ne"},
     },
 }
 

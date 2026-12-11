@@ -53,7 +53,8 @@ and the library downloads the variant you name from there the first time it is n
   other three. The figure is steady and repeatable, and it does not come from this
   project's conversion settings: a plain float16 conversion of the 2B encoder shows the
   same ([docs/benchmarks.md](docs/benchmarks.md)).
-- Not measured yet: any iPhone or iPad, other Macs.
+- Not measured yet: other Macs, and speed on an iPhone or iPad (what is known about
+  iPhones is under Limits).
 
 Every number, with the method and the faster settings that trade a little exactness for
 speed, is in [docs/benchmarks.md](docs/benchmarks.md).
@@ -92,7 +93,8 @@ Intervals, tables per set and per language, and the method:
 ## Use
 
 Requirements: macOS 15 or later on Apple silicon, Swift 6. iOS 18 is a build target of the
-package, but no variant has been measured on a device yet.
+package. On an iPhone use `nano-fp16`, which runs on the Neural Engine there; see Limits for
+what was found on a device.
 
 1. Add the package. In Xcode: File, Add Package Dependencies, and paste
    `https://github.com/zlichtman/TranscribeKit`; the app's deployment target must be
@@ -230,9 +232,22 @@ settings are in [docs/research/11-precision-float16-ane.md](docs/research/11-pre
   downloads and no option to avoid cellular data yet. Downloading from the published
   repository has been tried on a Mac only (all four variants, an interrupted download, a
   pinned commit), and not with a private repository and a token.
-- **iPhone and iPad are untested.** The package builds for iOS 18, but nothing has been
-  measured on a device. `2b-fp16` is not suited to phones: its 3.7 GB encoder does not run
-  on the Neural Engine.
+- **On an iPhone, only the Neural Engine is usable, and its speed is not measured yet.**
+  Tried on one device, an iPhone 16 Pro Max with iOS 27.3:
+  - Core ML's GPU path maps scratch files into the app, several times the size of the
+    model (8.6 GB for `nano-fp16` with all three models on the GPU, measured on a Mac; 0.25 GB
+    on the Neural Engine). An iPhone app has about 10 GB of address space. When it runs
+    out, Core ML stops the app; no error reaches the library. `nano-fp32` with its encoder
+    on the GPU stopped the app while loading, and `nano-fp16` on the GPU transcribed 28 of
+    28 test clips correctly and then stopped the app.
+  - So on iOS the library never chooses the GPU by itself, also not when a variant's
+    `config.json` recommends it (the published `nano-fp32`, `2b-fp16` and `2b-fp32` do):
+    float16 variants run on the Neural Engine and float32 variants on the CPU. A GPU load
+    that is asked for and has no room is refused with an error before Core ML is called.
+  - `nano-fp16` on the Neural Engine loaded and transcribed on the phone, but its speed and
+    memory there have not been measured. The float32 variants are meant for Macs.
+    `2b-fp16` is not suited to phones: its 3.7 GB encoder does not run on the Neural Engine.
+  Details: [docs/benchmarks.md](docs/benchmarks.md), "On an iPhone".
 - **float16 variants are not always token-identical** to the original. Use an `-fp32`
   variant when exact agreement matters.
 - **The accuracy test uses subsets** of the public test sets (1,817 utterances). It shows
