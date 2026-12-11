@@ -72,7 +72,8 @@ real time", which is audio duration divided by processing time.
   is the time for one window.
 - Peak memory is the process's peak physical footprint. Memory the Neural Engine holds is
   not counted in the process, which is why the all-Neural-Engine row is so low. Model
-  weights are memory-mapped files.
+  weights are memory-mapped files, which the footprint does not count either, so the
+  column is not the RAM a variant needs. See "What the memory figure is made of" below.
 - Load times are with Core ML's device-specific cache already built. The first load after
   that cache is cleared, or on a new machine, takes longer: 69 s for `2b-fp32` in these
   runs, and earlier measurements gave 20 to 30 s for `2b-fp16` and up to 9 s for
@@ -80,6 +81,35 @@ real time", which is audio duration divided by processing time.
 - The transcripts of every run were also compared with Cohere's expected texts for the 28
   clips: 28 of 28 for both float32 variants and for `2b-fp16` on the recommended units, 27
   of 28 wherever a near-tie from the table above differs.
+
+## What the memory figure is made of
+
+`2b-fp16` shows 2.2 GB where the other variants show 0.3 to 0.7 GB, although its size lies
+between theirs. Checked on 2026-12-11:
+
+- It is not a spike and not caused by another job. In all four runs of 2026-12-10 the
+  footprint at the end of the run was within 2% of the peak (2,167 to 2,180 MB), on both
+  compute-unit settings, and three more runs on 2026-12-11 gave 2.2 to 2.3 GB.
+- What it consists of, from `footprint` on the running process after one pass over the 28
+  clips (recommended units; MiB):
+
+  | Variant | Footprint | GPU memory owned by the process | Other GPU and surface memory | Heap | Mapped files (not counted) |
+  | --- | --- | --- | --- | --- | --- |
+  | `nano-fp16` | 399 | 130 in 22 blocks | 107 | 154 | 5.4 GiB |
+  | `nano-fp32` | 491 | 202 in 25 blocks | 197 | 79 | 11 GiB |
+  | `2b-fp32` | 644 | 220 in 30 blocks | 250 | 133 | 13 GiB |
+  | `2b-fp16` | 2,082 | 1,832 in 445 blocks | 141 | 87 | 17 GiB |
+
+  So the difference is GPU memory that Core ML's GPU backend allocates for the `2b-fp16`
+  encoder: 444 blocks of exactly 4 MiB and one of 56 MiB. In every variant the weights
+  themselves are mapped from the GPU backend's cache file
+  (`main_mps_graph.mpsgraphpackage/resources.bin`, the size of the encoder's weights).
+- Ruled out: the feed-forward scaling that only the `2b-fp16` recipe uses. A `nano-fp16`
+  encoder exported with `--ffn-scale 32` has the same footprint as the one without (399
+  MiB, 130 MiB of GPU memory in 22 blocks).
+- Not yet known: why. One lead, untested: the `2b-fp16` cache file is 3,764 MiB, the only
+  one between 2 and 4 GiB (the others are 683, 1,365 and 7,529 MiB), and the 1,776 MiB in
+  4 MiB blocks is close to the 1,716 MiB of that file that lie beyond 2 GiB.
 
 ## Exactness or speed
 

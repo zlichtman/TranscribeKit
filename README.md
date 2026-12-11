@@ -9,6 +9,11 @@ and check every stage of the port against them.
 > Cohere Labs. "Cohere" is a trademark of Cohere Inc. and is used here only to identify the
 > models this software runs.
 
+> **Status, December 2026.** The code is complete and tested on a Mac. The converted models
+> are not published yet, so the examples below that download a model do not work yet.
+> Until they are up, convert the models yourself (see "Converting the models yourself") and
+> load them from a folder with `Transcriber(modelDirectory:)`.
+
 - 14 languages: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese,
   Korean, Polish, Portuguese, Spanish, Vietnamese. The language can be given or detected.
 - Verbatim or clean transcripts, with punctuation and capitalization.
@@ -26,10 +31,11 @@ both Apache 2.0.
 
 ## Models
 
-Each variant is one model at one precision. The converted models are published separately
-on Hugging Face: `HF-OWNER/HF-REPOSITORY` (placeholder until the models are published).
+Each variant is one model at one precision. The converted models will be published
+separately on Hugging Face. They are not up yet: `HF-OWNER/HF-REPOSITORY` in the examples
+stands for that repository.
 
-| Variant | Size | Same tokens as the PyTorch original | Speed | Peak memory |
+| Variant | Size | Same tokens as the PyTorch original | Speed | App memory |
 | --- | --- | --- | --- | --- |
 | `nano-fp16` | 0.9 GB | 56 of 57 test cases | 84 times real time | 0.3 GB |
 | `nano-fp32` | 1.8 GB | 57 of 57 | 54 times real time | 0.5 to 0.6 GB |
@@ -44,6 +50,13 @@ on Hugging Face: `HF-OWNER/HF-REPOSITORY` (placeholder until the models are publ
   the other one.
 - Speed and memory were measured on one Mac (Apple M5 Pro, macOS 27.2) on 28 clips, 488 s
   of audio. Start with `nano-fp16`.
+- App memory is the peak of what the system charges to the process (its physical
+  footprint). It is not the RAM a variant needs: it leaves out the model's weights, which
+  the GPU reads from memory-mapped files that the system keeps in memory while they are in
+  use, so plan for about the variant's size on top. `2b-fp16` stands out because Core ML
+  also holds 1.9 GB of GPU memory of its own for that model, against 0.1 to 0.2 GB for the
+  other three. The figure is steady and repeatable; the reason is not yet known
+  ([docs/benchmarks.md](docs/benchmarks.md)).
 - Not measured yet: word error rate on public benchmarks, any iPhone or iPad, other Macs.
 
 Every number, with the method and the faster settings that trade a little exactness for

@@ -37,7 +37,10 @@ What the columns mean:
 - **Speed**: transcription through the public API of 28 clips (488 s of audio) after a
   warm-up, fastest of three passes, measured on {{MEASURED_ON}}. "Times real time" is audio
   duration divided by processing time. Loading is not included.
-- **Peak memory**: the process's peak physical footprint while transcribing.
+- **Peak memory**: the process's peak physical footprint while transcribing. It is not the
+  RAM a variant needs: the weights are memory-mapped files, which the footprint does not
+  count, so plan for about the variant's size on top. `2b-fp16` shows more than the others
+  because Core ML holds 1.9 GB of GPU memory of its own for that model.
 
 Not measured yet: word error rates on public benchmarks (only agreement with the reference
 has been measured), any iPhone or iPad, Macs other than the one above, and audio much longer
