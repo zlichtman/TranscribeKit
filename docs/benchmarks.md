@@ -105,12 +105,30 @@ between theirs. Checked on 2026-12-11:
   encoder: 444 blocks of exactly 4 MiB and one of 56 MiB. In every variant the weights
   themselves are mapped from the GPU backend's cache file
   (`main_mps_graph.mpsgraphpackage/resources.bin`, the size of the encoder's weights).
-- Ruled out: the feed-forward scaling that only the `2b-fp16` recipe uses. A `nano-fp16`
-  encoder exported with `--ffn-scale 32` has the same footprint as the one without (399
-  MiB, 130 MiB of GPU memory in 22 blocks).
-- Not yet known: why. One lead, untested: the `2b-fp16` cache file is 3,764 MiB, the only
-  one between 2 and 4 GiB (the others are 683, 1,365 and 7,529 MiB), and the 1,776 MiB in
-  4 MiB blocks is close to the 1,716 MiB of that file that lie beyond 2 GiB.
+- It does not come from this project's conversion settings. A 2B encoder converted to
+  float16 with no rewrite at all (`--activation native --ffn-scale 1 --qk-scale 1`) holds
+  the same 1,832 MiB in 445 blocks, and so does one without the feed-forward scaling only.
+  A `nano-fp16` encoder exported with `--ffn-scale 32` is unchanged (130 MiB in 22 blocks).
+  The float32 conversion of the same 2B graph holds 220 MiB.
+- Two explanations were tested with synthetic models built with coremltools, and ruled out
+  (footprint of the process that loads and runs the model, all layers on the GPU; the script
+  and raw outputs are kept outside git, in `work.nosync/experiments/memory-2026-12-11/`):
+
+  | Synthetic model, float16 | Weight file | Footprint |
+  | --- | --- | --- |
+  | 164 linear layers, 2B shapes | 1,538 MiB | 377 MiB |
+  | 328 linear layers, 2B shapes | 3,075 MiB | 342 MiB |
+  | 96 feed-forward modules (two projections of one input, multiplied, projected down), 2B shapes | 2,700 MiB | 335 MiB |
+  | 48 feed-forward modules, Nano shapes | 486 MiB | 359 MiB |
+
+  So it is neither the size of the weight file (the `2b-fp16` cache file, 3,764 MiB, is the
+  only one between 2 and 4 GiB) nor a merged copy of the feed-forward projections.
+- Not known: what in the 2B encoder's graph makes Core ML's GPU backend hold this memory
+  in float16 and not in float32. Narrowing it further means exporting the encoder with
+  fewer blocks or without single modules, which has not been done.
+- In practice: on a Mac this is 2.2 GB of app memory for `2b-fp16` and nothing else
+  changes. If app memory matters more than download size and speed, `2b-fp32` shows 0.6 to
+  0.7 GB.
 
 ## Exactness or speed
 

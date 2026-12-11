@@ -55,8 +55,9 @@ stands for that repository.
   the GPU reads from memory-mapped files that the system keeps in memory while they are in
   use, so plan for about the variant's size on top. `2b-fp16` stands out because Core ML
   also holds 1.9 GB of GPU memory of its own for that model, against 0.1 to 0.2 GB for the
-  other three. The figure is steady and repeatable; the reason is not yet known
-  ([docs/benchmarks.md](docs/benchmarks.md)).
+  other three. The figure is steady and repeatable, and it does not come from this
+  project's conversion settings: a plain float16 conversion of the 2B encoder shows the
+  same ([docs/benchmarks.md](docs/benchmarks.md)).
 - Not measured yet: any iPhone or iPad, other Macs.
 
 Every number, with the method and the faster settings that trade a little exactness for
