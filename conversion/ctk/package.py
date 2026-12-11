@@ -61,6 +61,8 @@ APACHE_2_SHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523
 
 PLACEHOLDER_REPO_ID = "OWNER/REPOSITORY-NAME"
 PLACEHOLDER_PACKAGE_URL = "https://github.com/OWNER/REPOSITORY-NAME"
+#: Manifest keys that say where and when a variant was packaged, not what it holds.
+PROVENANCE_KEYS = ("packaged_at", "repository_when_packaged", "published_code")
 
 MANIFEST = "manifest.json"
 MANIFEST_FORMAT = 1
@@ -186,6 +188,33 @@ def git_commit() -> dict:
         return {"commit": None, "conversion_code_modified": None}
 
 
+def published_code(checkout: Path, url: str, repo_root: Path = REPO_ROOT) -> dict:
+    """The public commit that holds this checkout's conversion code: `{"repository": url, "commit": hash}`.
+
+    `checkout` is the public checkout of the package (`release/export_public.sh`). Refused unless that
+    checkout has nothing uncommitted, the conversion code here has nothing uncommitted, both `conversion/`
+    trees are identical, and the commit is on a remote branch. So the commit a manifest names is published
+    code that holds the conversion code of the build.
+    """
+
+    def git(root: Path, *arguments: str) -> str:
+        return subprocess.run(["git", "-C", str(root), *arguments], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    try:
+        if git(checkout, "status", "--porcelain"):
+            raise PackagingError(f"{checkout} has uncommitted changes")
+        if git(repo_root, "status", "--porcelain", "--", "conversion"):
+            raise PackagingError("the conversion code of this checkout has uncommitted changes")
+        if git(checkout, "rev-parse", "HEAD:conversion") != git(repo_root, "rev-parse", "HEAD:conversion"):
+            raise PackagingError(f"{checkout} holds different conversion code than this checkout")
+        if not git(checkout, "branch", "--remotes", "--contains", "HEAD"):
+            raise PackagingError(f"the last commit of {checkout} is not on a remote branch: push it first")
+        return {"repository": url, "commit": git(checkout, "rev-parse", "HEAD")}
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise PackagingError(f"cannot read the published commit from {checkout}: {error}") from error
+
+
 @dataclass
 class VariantResult:
     variant: str
@@ -232,8 +261,15 @@ def file_entries(folder: Path, previous: dict[str, dict] | None = None) -> tuple
 
 
 def package_variant(source: Path, out_root: Path, state_dir: Path, force: bool = False,
-                    log=print) -> VariantResult:
-    """Builds `out_root/<variant>` from the variant folder `source`; see the module docstring."""
+                    log=print, published: dict | None = None, restamp: bool = False) -> VariantResult:
+    """Builds `out_root/<variant>` from the variant folder `source`; see the module docstring.
+
+    `published` (from `published_code`) is recorded in the manifest as `published_code`. The manifest's
+    record of where and when it was packaged is written when the manifest is: the first time, when
+    anything in the folder changed, or with `restamp`, which recompiles nothing. A re-run that changes
+    nothing leaves the manifest as it is, whatever the commit, because a published manifest names the
+    version of its variant.
+    """
     config_path = source / "config.json"
     if not config_path.is_file():
         raise PackagingError(f"{source} has no config.json: not a variant folder")
@@ -334,12 +370,16 @@ def package_variant(source: Path, out_root: Path, state_dir: Path, force: bool =
         "models": models_meta,
         "compiler": {"tool": "xcrun coremlcompiler", "version": compiler_version()},
         "repository_when_packaged": git_commit(),
+        **({"published_code": published} if published else {}),
         "total_size": result.size_bytes,
         "files": entries,
     }
     old_manifest = _load_json(dest / MANIFEST)
-    comparable = {k: v for k, v in old_manifest.items() if k != "packaged_at"}
-    if comparable != manifest:
+
+    def content(m: dict) -> dict:
+        return {k: v for k, v in m.items() if k not in PROVENANCE_KEYS}
+
+    if restamp or content(old_manifest) != content(manifest):
         manifest = {**manifest, "packaged_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
         (dest / MANIFEST).write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -537,6 +577,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--package-url", default=PLACEHOLDER_PACKAGE_URL, help="URL of the Swift package, used in the model card")
     parser.add_argument("--base-model-relation", default="quantized",
                         help="Hugging Face base_model_relation (default %(default)s; empty to omit)")
+    parser.add_argument("--published-checkout", type=Path, metavar="DIR",
+                        help="public checkout of the package: record its commit in the manifests, after checking "
+                             "that it holds this conversion code and is pushed (needs --package-url)")
+    parser.add_argument("--restamp", action="store_true",
+                        help="write every manifest anew with the current record of commit and time; no file of a "
+                             "variant is recompiled or changed")
     parser.add_argument("--force", action="store_true", help="recompile and rehash everything")
     parser.add_argument("--card-only", action="store_true", help="only rewrite README.md, LICENSE and NOTICE")
     parser.add_argument("--verify", action="store_true", help="check every packaged variant against its manifest")
@@ -556,12 +602,22 @@ def main(argv: list[str] | None = None) -> int:
 
     args.out.mkdir(parents=True, exist_ok=True)
     status = 0
+    published = None
+    if args.published_checkout is not None:
+        if args.package_url == PLACEHOLDER_PACKAGE_URL:
+            parser.error("--published-checkout needs --package-url")
+        try:
+            published = published_code(args.published_checkout, args.package_url)
+        except PackagingError as error:
+            print(f"ERROR {error}")
+            return 1
     if not args.card_only:
         for folder in _variant_folders(args.source, args.variants):
             print(f"{folder.name}:")
             start = time.perf_counter()
             try:
-                r = package_variant(folder, args.out, args.state, force=args.force)
+                r = package_variant(folder, args.out, args.state, force=args.force, published=published,
+                                    restamp=args.restamp)
             except PackagingError as error:
                 print(f"  ERROR {error}")
                 status = 1

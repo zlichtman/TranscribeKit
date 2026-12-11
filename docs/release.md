@@ -92,11 +92,20 @@ cd /path/to/the/repository
 
 # Build the release folder from the current variants, with your names in the model card.
 work.nosync/venv/bin/python -m ctk.package --repo-id YOUR-HF-NAME/YOUR-REPO-NAME \
-    --package-url https://github.com/zlichtman/TranscribeKit
+    --package-url https://github.com/zlichtman/TranscribeKit \
+    --published-checkout work.nosync/public/TranscribeKit --restamp
 
 # Check every file against its manifest (sizes and SHA-256).
 work.nosync/venv/bin/python -m ctk.package --verify
 ```
+
+`--published-checkout` records in every manifest the public commit that holds the conversion
+code (`published_code`), after checking that the public checkout is clean, pushed, and has the
+same `conversion/` folder as this one. `--restamp` writes the manifests anew with that record;
+it recompiles nothing and changes no model file. Use both once, just before the first upload.
+After that, do not restamp or force a variant you have published unless you mean to publish
+it again: its manifest names its version, and a re-run that changes nothing leaves the
+manifest alone for that reason.
 
 It prints what it compiled or reused and the size of each variant; it takes seconds when
 nothing changed. Open `work.nosync/release/huggingface/README.md` to read the model card.
@@ -239,7 +248,8 @@ What it does, per variant folder `work.nosync/coreml/<variant>`:
 4. Writes `manifest.json`: every file with size and SHA-256, total size, source repository,
    revision and license, precision, decoder kind, per model the package's description and the
    export options it recorded (separately from coremltools' own keys), the compiler version,
-   and the repository commit at packaging time (with a flag for uncommitted conversion code).
+   the repository commit at packaging time (with a flag for uncommitted conversion code), and,
+   with `--published-checkout`, the public repository and commit that hold the conversion code.
 5. Writes `README.md` (front matter: `license: apache-2.0`, `base_model` = the source
    repositories present, `base_model_relation: quantized`, the 14 languages from the
    configs, `pipeline_tag: automatic-speech-recognition`, `library_name: coreml`, tags),

@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import socket
+import subprocess
 import time
 from pathlib import Path
 
@@ -210,3 +211,64 @@ def test_state_is_per_output_folder(variant, tmp_path):
     os.utime(weights, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
     P.package_variant(variant, tmp_path / "other", tmp_path / "state", log=lambda *_: None)
     assert set(_run(variant, tmp_path).compiled) == {"CrossKV"}
+
+
+def _git(root: Path, *arguments: str) -> str:
+    return subprocess.run(["git", "-C", str(root), "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                           *arguments], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _repository(root: Path, conversion_text: str, extra: str = "") -> Path:
+    (root / "conversion").mkdir(parents=True)
+    (root / "conversion" / "export.py").write_text(conversion_text)
+    (root / "other.txt").write_text(extra)
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", "first")
+    return root
+
+
+def test_published_code_names_the_public_commit_only_when_it_holds_this_code(tmp_path):
+    here = _repository(tmp_path / "here", "code\n", extra="private notes\n")
+    public = _repository(tmp_path / "public", "code\n")
+    url = "https://example.invalid/owner/package"
+    # Not pushed yet: refused.
+    with pytest.raises(P.PackagingError, match="not on a remote branch"):
+        P.published_code(public, url, repo_root=here)
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(public, "remote", "add", "origin", str(remote))
+    _git(public, "push", "-q", "-u", "origin", "main")
+    assert P.published_code(public, url, repo_root=here) == {"repository": url, "commit": _git(public, "rev-parse", "HEAD")}
+    # Uncommitted conversion code here, or anything uncommitted in the public checkout: refused.
+    (here / "conversion" / "export.py").write_text("changed\n")
+    with pytest.raises(P.PackagingError, match="uncommitted"):
+        P.published_code(public, url, repo_root=here)
+    # Committed, the two trees differ: refused.
+    _git(here, "commit", "-q", "-am", "changed")
+    with pytest.raises(P.PackagingError, match="different conversion code"):
+        P.published_code(public, url, repo_root=here)
+    (public / "other.txt").write_text("edited\n")
+    with pytest.raises(P.PackagingError, match="uncommitted"):
+        P.published_code(public, url, repo_root=here)
+
+
+def test_manifest_keeps_its_record_until_the_content_changes_or_restamp(variant, tmp_path, monkeypatch):
+    out = tmp_path / "out" / "tiny-fp16" / "manifest.json"
+    monkeypatch.setattr(P, "git_commit", lambda: {"commit": "a" * 40, "conversion_code_modified": True})
+    _run(variant, tmp_path)
+    first = out.read_text()
+    assert "published_code" not in json.loads(first)
+    # Another commit and a published commit, nothing else changed: the manifest stays as it is.
+    monkeypatch.setattr(P, "git_commit", lambda: {"commit": "b" * 40, "conversion_code_modified": False})
+    published = {"repository": "https://example.invalid/owner/package", "commit": "c" * 40}
+    _run(variant, tmp_path, published=published)
+    assert out.read_text() == first
+    # With restamp it is written anew, with the new record, and no model file is touched.
+    again = _run(variant, tmp_path, published=published, restamp=True)
+    assert again.compiled == {}
+    manifest = json.loads(out.read_text())
+    assert manifest["repository_when_packaged"] == {"commit": "b" * 40, "conversion_code_modified": False}
+    assert manifest["published_code"] == published
+    assert manifest["files"] == json.loads(first)["files"]
+    assert P.verify_variant(out.parent) == []
