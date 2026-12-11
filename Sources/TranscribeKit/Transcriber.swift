@@ -176,7 +176,7 @@ public actor Transcriber {
         transcription.timings.audioLoading = loadingTime
         if let postProcessor = options.postProcessor {
             let start = ContinuousClock.now
-            transcription.text = try await postProcessor.process(transcription.unprocessedText)
+            transcription.text = try await postProcessor.process(transcription.unprocessedText, language: options.language)
             transcription.timings.postProcessing = start.duration(to: .now).seconds
         }
         transcription.timings.total += loadingTime + transcription.timings.postProcessing

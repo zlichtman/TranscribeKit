@@ -58,8 +58,9 @@ public struct TranscriptionOptions: Sendable {
     /// Called on the transcriber's own queue as the work advances: before each chunk and after each generated
     /// token. It must return quickly; it must not call back into the transcriber synchronously.
     public var progress: (@Sendable (TranscriptionProgress) -> Void)?
-    /// A pass applied to the final joined text (the hook for a later clean-up step). Its errors reach the caller
-    /// unchanged. The chunks' own texts are left as the model wrote them.
+    /// A pass applied to the final joined text, such as `TranscriptPolisher`, which cleans up dictation with the
+    /// system's language model. Its errors reach the caller unchanged. The chunks' own texts are left as the model
+    /// wrote them, and `Transcription.unprocessedText` keeps the text from before the pass.
     public var postProcessor: (any TranscriptPostProcessor)?
 
     public init(

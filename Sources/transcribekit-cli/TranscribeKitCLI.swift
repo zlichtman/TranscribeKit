@@ -9,7 +9,7 @@ struct TranscribeKitCLI: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "transcribekit-cli",
         abstract: "Speech to text with Cohere Transcribe 2, on device.",
-        subcommands: [Transcribe.self, Live.self, Download.self],
+        subcommands: [Transcribe.self, Live.self, Download.self, Polish.self],
         defaultSubcommand: Transcribe.self
     )
 }
@@ -52,6 +52,12 @@ struct Transcribe: AsyncParsableCommand {
     @Flag(help: "Guard off: no token budget of 16 + 12 per second of audio (the model's 506 still applies).")
     var noTokenBudget = false
 
+    @Flag(help: "Clean the transcript up with the system's on-device language model: fillers, repeats and taken-back words go (needs Apple Intelligence; the text stays as it is where that is not available).")
+    var polish = false
+
+    @Option(help: "With --polish: names and terms the speaker uses, as they should be spelled, separated by commas.")
+    var vocabulary: String?
+
     @Flag(help: "Print the result, timings and memory as JSON.")
     var json = false
 
@@ -75,13 +81,15 @@ struct Transcribe: AsyncParsableCommand {
                                            mode: TranscriptMode(rawValue: mode), dither: dither,
                                            maximumTokensPerChunk: maxTokens, padsShortAudio: !noPadShortAudio,
                                            stopsRepetitionLoops: !noRepetitionStop,
-                                           limitsTokensToAudioLength: !noTokenBudget)
+                                           limitsTokensToAudioLength: !noTokenBudget,
+                                           postProcessor: polish ? polisher(vocabulary) : nil)
         let result = try await transcriber.transcribe(contentsOf: audioURL, options: options)
         guard json else {
             print(result.text)
             return
         }
-        let report = Report(model: Report.Model(transcriber.model), text: result.text, chunks: result.chunks,
+        let report = Report(model: Report.Model(transcriber.model), text: result.text,
+                            unprocessedText: polish ? result.unprocessedText : nil, chunks: result.chunks,
                             timings: Report.Timings(result.timings),
                             peakPhysicalFootprintBytes: ProcessMemory.physicalFootprint()?.peak)
         let encoder = JSONEncoder()
@@ -407,6 +415,60 @@ struct Units: ExpressibleByArgument {
 }
 
 /// The `--json` output.
+/// The clean-up pass for `--polish`, with a note on standard error when the system has no language model to run it.
+func polisher(_ vocabulary: String?) -> TranscriptPolisher {
+    if case .unavailable(let reason) = TranscriptPolisher.availability {
+        FileHandle.standardError.write(Data("transcribekit-cli: --polish does nothing here: \(reason).\n".utf8))
+    }
+    let terms = (vocabulary ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+    return TranscriptPolisher(options: .init(vocabulary: terms.filter { !$0.isEmpty }))
+}
+
+/// The clean-up pass on its own: text in, cleaned text out.
+struct Polish: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Clean up dictated text with the system's on-device language model.",
+        discussion: """
+            Takes out fillers, repeated words and what the speaker took back, and nothing else: a rewrite that \
+            adds or changes a word, or leaves out more than that, is refused and the text is kept as it is. \
+            Reads the text from the argument, or from standard input when none is given.
+            """)
+
+    @Argument(help: "The text. Read from standard input when left out.")
+    var text: String?
+
+    @Option(help: "The text's language code (en, de, ja, ...); recognized from the text when left out.")
+    var language: String?
+
+    @Option(help: "Names and terms the speaker uses, as they should be spelled, separated by commas.")
+    var vocabulary: String?
+
+    @Flag(help: "Print what happened to each piece of the text on standard error.")
+    var verbose = false
+
+    func run() async throws {
+        if case .unavailable(let reason) = TranscriptPolisher.availability {
+            FileHandle.standardError.write(Data("transcribekit-cli: the clean-up pass cannot run here: \(reason).\n".utf8))
+            throw ExitCode.failure
+        }
+        let input = text ?? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+        let outcome = await polisher(vocabulary).polish(input, language: language.map(Language.init(rawValue:)))
+        if verbose {
+            for piece in outcome.pieces {
+                let what = switch piece.result {
+                case .polished: "cleaned"
+                case .unchanged: "unchanged"
+                case .kept(let reason): "kept as it was: \(reason)"
+                }
+                let start = piece.original.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48)
+                FileHandle.standardError.write(Data("\(what) | \(start)\n".utf8))
+            }
+            FileHandle.standardError.write(Data(String(format: "%.2f s\n", outcome.duration).utf8))
+        }
+        print(outcome.text, terminator: outcome.text.hasSuffix("\n") ? "" : "\n")
+    }
+}
+
 struct Report: Encodable {
     struct Model: Encodable {
         let variant: String
@@ -451,6 +513,8 @@ struct Report: Encodable {
 
     let model: Model
     let text: String
+    /// With `--polish`: the text as the speech model wrote it, before the clean-up pass.
+    let unprocessedText: String?
     let chunks: [ChunkTranscription]
     let timings: Timings
     let peakPhysicalFootprintBytes: UInt64?

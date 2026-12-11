@@ -16,6 +16,8 @@ Start here:
   test sets.
 - [model-download.md](model-download.md): how models are downloaded on first use, the
   on-disk layout, and what was verified.
+- [polish.md](polish.md): the clean-up pass for dictation on the system's language model,
+  the check that keeps it from changing what was said, and what was measured.
 
 How each part was built and checked:
 

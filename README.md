@@ -15,6 +15,9 @@ and check every stage of the port against them.
 - Audio of any length and any format AVFoundation reads. It is resampled to 16 kHz mono and
   cut into windows of at most 35 s, as the original model's processor does.
 - Live dictation: text that updates while audio is still arriving.
+- Optional clean-up of dictation with the system's on-device language model (Apple
+  Intelligence): fillers, repeats and taken-back words go, and a check makes sure nothing
+  else does.
 - The library has no third-party dependencies. (The package's command-line tools use
   swift-argument-parser. SwiftPM fetches it, but it is neither built nor linked for an app
   that uses only the library.)
@@ -140,6 +143,9 @@ From the command line:
 swift run -c release transcribekit-cli speech.wav --model nano-fp16 --repo Pentode/cohere-transcribe-2.0-coreml --language en
 ```
 
+Add `--mode clean --polish` for cleaned-up dictation, or clean up text you already have with
+`transcribekit-cli polish "So, um, we ship on on Friday, no, sorry, on Monday."`.
+
 ### Downloading models
 
 - The first use of a variant downloads it (0.9 GB for `nano-fp16`). Every file is checked
@@ -188,9 +194,27 @@ The design, what is verified and what is not: [docs/model-download.md](docs/mode
   can each be switched off in `TranscriptionOptions`: audio under 1 s is padded (the model
   invents sentences on very short audio), a repetition loop is stopped, and the number of
   tokens is limited by the length of the audio. They change none of the 57 test cases.
-- **A hook for clean-up.** `TranscriptionOptions.postProcessor` takes any
-  `TranscriptPostProcessor`, a pass over the finished text, for example a language model
-  that removes filler words. The package does not ship one.
+- **Clean-up of dictation.** `TranscriptPolisher` takes out what dictation leaves in:
+  filler words, repeated words, false starts, and what the speaker took back ("on Monday,
+  no, sorry, Tuesday" becomes "on Tuesday"). It uses the language model that ships with the
+  system (Apple Intelligence, iOS 26 and macOS 26 or later), so nothing leaves the device.
+
+  ```swift
+  let options = TranscriptionOptions(mode: .clean, postProcessor: TranscriptPolisher())
+  let result = try await transcriber.transcribe(contentsOf: url, options: options)
+  result.text             // polished
+  result.unprocessedText  // as the speech model wrote it
+  ```
+
+  A language model can change more than it should, so every rewrite is checked and used
+  only if it adds no word and leaves out only fillers, repeats and taken-back words.
+  Otherwise the text stays as dictated. On 47 test texts with the model of macOS 27.2, 39
+  came out as they should, none lost or changed anything the speaker said, and the rest
+  stayed as dictated in whole or in part; one or two sentences take 0.2 to 0.6 s. Where the
+  system has no language model, the pass changes nothing (`TranscriptPolisher.availability`
+  says why). The method and its limits: [docs/polish.md](docs/polish.md).
+- **Your own pass.** `TranscriptionOptions.postProcessor` takes any
+  `TranscriptPostProcessor`, a pass over the finished text.
 
 ## How the port is checked
 
@@ -228,6 +252,9 @@ settings are in [docs/research/11-precision-float16-ane.md](docs/research/11-pre
 
 - **Transcription only.** The original models can also give word-level timestamps; that is
   not converted yet. The detected language is not returned.
+- **The clean-up pass is new and conservative.** It needs Apple Intelligence, was measured
+  on a small test set written for it and on one Mac, and has not been tried on an iPhone.
+  What the system's model writes can change with system updates; the check on it does not.
 - **Downloads run only while the app is in the foreground.** There are no background
   downloads and no option to avoid cellular data yet. Downloading from the published
   repository has been tried on a Mac only (all four variants, an interrupted download, a
