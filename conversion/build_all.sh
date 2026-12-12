@@ -4,7 +4,13 @@
 #
 #   conversion/build_all.sh                # nano-fp32 nano-fp16 2b-fp32 2b-fp16
 #   conversion/build_all.sh nano-fp16      # only the variants named
+#   conversion/build_all.sh nano-fp16 nano-8bit   # a compressed variant after the float16 one it is made from
 #   CHECK=0 conversion/build_all.sh        # export only, no parity check
+#
+# A name that does not end in -fp32 or -fp16 is a compressed variant of ctk/recipes.py
+# (COMPRESSED_VARIANTS): it is made with `python -m ctk.compress` from the float16 variant
+# folder its recipe names, which must exist. Its parity check passes by the float16 rule; whether
+# it is good enough is decided by the evaluation (docs/compression.md).
 #
 # Needs the Python environment, the model snapshots and the parity dumps described in
 # conversion/README.md. Runs one job at a time: a 2B export needs up to 17 GB of memory.
@@ -31,14 +37,21 @@ fi
 
 failed=0
 for variant in "${VARIANTS[@]}"; do
-  model="${variant%-*}"
-  precision="${variant##*-}"
-  echo "== $variant: export ($(date +%H:%M:%S))"
-  if ! "$PY" -m ctk.export_encoder --model "$model" --precision "$precision" >"$LOGS/$variant-encoder.log" 2>&1; then
-    echo "   encoder export FAILED: $LOGS/$variant-encoder.log"; failed=1; continue
-  fi
-  if ! "$PY" -m ctk.export_decoder --model "$model" --precision "$precision" --kind explicit >"$LOGS/$variant-decoder.log" 2>&1; then
-    echo "   decoder export FAILED: $LOGS/$variant-decoder.log"; failed=1; continue
+  model="${variant%%-*}"
+  precision="${variant#*-}"
+  if [ "$precision" = fp32 ] || [ "$precision" = fp16 ]; then
+    echo "== $variant: export ($(date +%H:%M:%S))"
+    if ! "$PY" -m ctk.export_encoder --model "$model" --precision "$precision" >"$LOGS/$variant-encoder.log" 2>&1; then
+      echo "   encoder export FAILED: $LOGS/$variant-encoder.log"; failed=1; continue
+    fi
+    if ! "$PY" -m ctk.export_decoder --model "$model" --precision "$precision" --kind explicit >"$LOGS/$variant-decoder.log" 2>&1; then
+      echo "   decoder export FAILED: $LOGS/$variant-decoder.log"; failed=1; continue
+    fi
+  else
+    echo "== $variant: weight compression ($(date +%H:%M:%S))"
+    if ! "$PY" -m ctk.compress --variant "$variant" >"$LOGS/$variant-compress.log" 2>&1; then
+      echo "   compression FAILED: $LOGS/$variant-compress.log"; failed=1; continue
+    fi
   fi
   if [ "$CHECK" = 1 ]; then
     echo "== $variant: parity ($(date +%H:%M:%S))"

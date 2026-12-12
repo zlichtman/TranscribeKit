@@ -94,6 +94,28 @@ work.nosync/venv/bin/python -m ctk.export_decoder --model nano --precision fp16 
 A 2B export needs up to 17 GB of memory and about a minute. Exports and checks refuse to start with
 less than 100 GB of free disk space.
 
+## Weight compression
+
+A compressed variant is made from the packages of a built float16 variant, so that the float16
+rewrites stay in the graph: only the storage of the weights changes (8-bit or 6-bit lookup tables,
+or 8-bit linear), not the operations, the compute precision or the interface. What was measured,
+what is recommended and what is not: [`docs/compression.md`](../docs/compression.md).
+
+```sh
+# A named variant: source, settings per model and compute units come from ctk/recipes.py (COMPRESSED_VARIANTS)
+work.nosync/venv/bin/python -m ctk.compress --variant nano-8bit
+work.nosync/venv/bin/python -m ctk.compress --variant nano-8bit --plan   # what would be compressed; writes nothing
+# Any other setting, for experiments
+work.nosync/venv/bin/python -m ctk.compress --source work.nosync/coreml/nano-fp16 --out DIR --name NAME \
+    --method palettize --bits 6 --group-size 16 --keep-category depthwise --models AudioEncoder
+```
+
+It writes the three packages, `config.json` (the float16 variant's, renamed, with its own `runtime` and
+a `weights` entry), `tokenizer.json` and `compression.json` (every constant, what was done with it,
+and the error of each compressed weight). It loads no model, and it does not modify the source
+packages. The parity check and the evaluation are the same as for any variant (`ctk-parity check`,
+`ctk-parity transcribe`); a compressed variant is judged on word error rate, not on tokens.
+
 ## Release packaging
 
 ```sh

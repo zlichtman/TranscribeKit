@@ -29,6 +29,8 @@ How each part was built and checked:
 - [swift-runtime.md](swift-runtime.md): the runtime, the command-line tool and the parity
   harness.
 - [2b-rollout.md](2b-rollout.md): what the 2B model needed beyond Nano.
+- [compression.md](compression.md): variants with 8-bit weights, half the size: what was
+  measured, what holds and what does not (6 bits, the 2B encoder on the Neural Engine).
 - [release.md](release.md): how the release files are packaged and published.
 
 Research notes, in `research/`:

@@ -273,6 +273,17 @@ own choice for a model overrides it. A unit name the runtime does not know makes
 variant folder invalid. Platforms and model keys it does not know are ignored, so that a
 later conversion can add them.
 
+`weights` is optional and informational. A variant made by `python -m ctk.compress` from a
+float16 variant (docs/compression.md) records there the variant it was made from
+(`base_variant`) and, per model (`encoder`, `crosskv`, `decoder`), how its weights are
+stored: `method` (`palettize` for lookup tables, `linear`, or `none` for a model left in
+float16), `bits`, `group_size` for lookup tables, and the categories of constants that were
+compressed. In such a variant `precision` stays `fp16`: it names the precision of the
+computation and of the tensors that travel between the models, which weight compression
+does not change, and it is what the runtime's rules for float16 follow. The Swift runtime
+does not read `weights` (its decoder ignores keys it does not know; checked by loading
+such folders with `ctk-parity`).
+
 ## 7. Parity tolerances
 
 Measured on Nano (reports in `docs/`). A stage is compared with the reference
