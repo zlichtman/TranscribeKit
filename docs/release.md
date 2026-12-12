@@ -12,6 +12,16 @@ variants, 15.43 GB, compared file by file with the local release folder and then
 again through the library). What follows is the guide as it was written before, kept for the
 next release. The license findings are in `docs/research/08-license.md` (not legal advice).
 
+**Added on 2026-12-12**, with the owner's go-ahead: the two 8-bit variants `nano-8bit` and
+`2b-8bit` (docs/compression.md), with the model card and the notice brought up to date. The
+repository is at commit `e6e3650a` (six variants, 18.07 GB), compared file by file with the
+local release folder; both new variants were then downloaded through the library and
+transcribed a test clip to the reference text. How it was done, for the next addition: package
+and stamp only the new variants (`python -m ctk.package nano-8bit 2b-8bit --repo-id ...
+--package-url ... --published-checkout work.nosync/public/TranscribeKit --restamp`), so that the
+manifests of the published variants stay as they are; upload the new folders, then `NOTICE` and
+`README.md`; run `work.nosync/experiments/hf-publish/verify_remote.py`.
+
 ## Status
 
 - 2026-12-10 11:25: started.
