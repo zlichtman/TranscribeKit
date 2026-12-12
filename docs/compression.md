@@ -592,9 +592,37 @@ flips. The error rates of the three quick-tier runs, scored again with
 `python -m ctk.eval.score`, are those of the tables above for every set. The weight files of
 all six packages are byte for byte those of the experiment's packages.
 
-Not repeated: the benchmark (another project's build was using the machine), the other
-candidates, and the sensitivity tables. The paired comparisons were not computed again: they
-are functions of result files that are now known to be equal.
+Speed and memory were repeated later the same evening, on all six release folders in one
+session (`ctk-parity bench` as above: two rounds with the settings interleaved, round 1 after
+`python -m ctk.clean`). Other programs were using the machine (1-minute load average 3 to 14),
+so the two rounds differ more than in the first run:
+
+| Variant | Compute units | Times real time, round 1 / round 2 | ms per decoder step | Encoder, ms per clip | Peak memory, round 1 / round 2 | Load, first / cached | Texts equal to Cohere's 28 |
+|---|---|---|---|---|---|---|---|
+| `nano-fp32` | GPU, GPU, CPU | 44 / 53 | 3.97 / 3.27 | 74 / 66 | 0.52 GB / 0.51 GB | 5.1 / 3.3 s | 28 / 28 |
+| `nano-fp16` | GPU, NE, NE | 108 / 108 | 1.62 / 1.68 | 28 / 23 | 0.41 GB / 0.33 GB | 3.9 / 1.7 s | 27 / 27 |
+| `nano-8bit` | GPU, NE, NE | 112 / 146 | 1.37 / 1.13 | 41 / 25 | 0.57 GB / 0.34 GB | 4.9 / 0.9 s | 28 / 28 |
+| `nano-fp16` | NE, NE, NE | 78 / 92 | 2.01 / 1.59 | 59 / 58 | 0.09 GB / 0.06 GB | 19.3 / 0.3 s | 27 / 27 |
+| `nano-8bit` | NE, NE, NE | 100 / 115 | 1.39 / 1.13 | 58 / 57 | 0.10 GB / 0.06 GB | 20.5 / 0.2 s | 28 / 28 |
+| `2b-fp32` | GPU, GPU, CPU | 23 / 22 | 5.79 / 5.98 | 297 / 297 | 0.68 GB / 0.62 GB | 37.8 / 24.4 s | 28 / 28 |
+| `2b-fp16` | GPU, NE, NE | 56 / 57 | 2.74 / 2.70 | 88 / 86 | 2.31 GB / 2.19 GB | 10.9 / 7.5 s | 28 / 28 |
+| `2b-8bit` | GPU, NE, NE | 66 / 65 | 1.92 / 1.89 | 107 / 112 | 2.45 GB / 2.19 GB | 8.4 / 3.0 s | 26 / 26 |
+
+- The cached round agrees with the first run. The 8-bit variants are the faster ones wherever
+  the decoder is on the Neural Engine (1.13 ms per step against 1.59 to 1.68 for `nano-fp16`,
+  1.89 against 2.70 for 2B), and their peak memory is that of float16 once the cache is warm.
+  The first load after the cache is cleared costs more memory and time with 8-bit weights
+  (0.57 GB against 0.41 GB for Nano with the encoder on the GPU).
+- The float16 figures are again above those of docs/benchmarks.md, for the variants whose
+  decoder is on the Neural Engine (108 against 84 times real time for `nano-fp16`, 56 to 57
+  against 42 to 44 for `2b-fp16`) and not for the float32 variants, whose decoder is on the CPU
+  (44 to 53 against 54, 22 to 23 against 23). The machine was busier this time than on
+  2026-12-10, so a quieter machine is not the reason: the decoder step on the Neural Engine
+  has become faster since those figures were taken (1.6 ms against 2.2 to 2.4 for Nano). The
+  cause was not looked for, and docs/benchmarks.md has not been measured again.
+
+Not repeated: the other candidates and the sensitivity tables. The paired comparisons were not
+computed again: they are functions of result files that are now known to be equal.
 
 ## The tool
 
@@ -678,8 +706,9 @@ Two cautions:
   footprint only.
 - Why lookup tables make the decoder step faster on the Neural Engine.
 - Why the Neural Engine computes the 2B encoder wrongly, and at which operations.
-- Why the float16 speeds here are above those of docs/benchmarks.md (the tools were rebuilt and
-  the machine was quieter; not separated).
+- Why the float16 speeds here are above those of docs/benchmarks.md. The second run shows it
+  on a busy machine and only where the decoder is on the Neural Engine; what changed there was
+  not looked for.
 - The 2B candidates with all three models on the Neural Engine on the quick tier (the parity
   check fails there, so they were not run), and `2b-lin8` and `2b-pal8` with the encoder on
   the CPU.
@@ -692,8 +721,6 @@ Two cautions:
   showed their one consistent loss.
 - Whether the result of another port (plain 8-bit ruins the 2B encoder) can be reproduced with
   its own settings: its conversion is not public.
-- Speed and memory of the release form (the second run below repeated the parity check and the
-  quick tier, not the benchmark: another build was using the machine).
 - Nothing was uploaded.
 
 ## How to repeat
