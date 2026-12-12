@@ -66,6 +66,8 @@ PROVENANCE_KEYS = ("packaged_at", "repository_when_packaged", "published_code")
 
 MANIFEST = "manifest.json"
 MANIFEST_FORMAT = 1
+#: The variant the model card's examples name when the release holds it: the one measured most widely.
+EXAMPLE_VARIANT = "nano-fp16"
 COPIED_FILES = ("config.json", "tokenizer.json")
 #: Metadata keys coremltools writes itself; recorded under "converter", not "export_options".
 COREMLTOOLS_PREFIX = "com.github.apple.coremltools."
@@ -424,6 +426,12 @@ def release_manifests(out_root: Path) -> list[dict]:
     return sorted(found, key=lambda m: (not m["variant"].startswith("nano"), m["variant"]))
 
 
+def example_variant(manifests: list[dict]) -> str:
+    """The variant the model card's examples use: `EXAMPLE_VARIANT` if the release holds it, else the first."""
+    names = [m["variant"] for m in manifests]
+    return EXAMPLE_VARIANT if EXAMPLE_VARIANT in names else names[0]
+
+
 def front_matter(manifests: list[dict], languages: list[str], base_model_relation: str) -> str:
     base_models = sorted({m["source_repo"] for m in manifests}, key=lambda r: (not r.endswith("nano"), r))
     lines = ["---", "license: apache-2.0", "base_model:"]
@@ -548,7 +556,7 @@ def write_repository_files(out_root: Path, repo_id: str, package_url: str, templ
         "FILE_TABLE": file_table(manifests),
         "REVISION_TABLE": revision_table(manifests),
         "VARIANT_LIST": ", ".join(f"`{m['variant']}`" for m in manifests),
-        "FIRST_VARIANT": manifests[0]["variant"],
+        "FIRST_VARIANT": example_variant(manifests),
         "TOTAL_SIZE": _human(sum(m["total_size"] for m in manifests)),
         "MEASURED_ON": _load_json(template_dir / "variants.json").get("measured_on", "**not recorded**"),
     }

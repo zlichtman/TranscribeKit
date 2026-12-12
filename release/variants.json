@@ -1,34 +1,60 @@
 {
   "_comment": "Measured facts per variant for the model card (python -m ctk.package). Every number must come from a report in docs/; the 'sources' list says which. Update this file whenever a variant is rebuilt and re-measured. A variant missing here gets 'not measured yet' in the card.",
-  "measured_on": "one Mac (Apple M5 Pro, 48 GB, macOS 27.2.1) on 2026-12-10, with no other job of this project running (1-minute load average 3 to 5)",
+  "measured_on": "one Mac (Apple M5 Pro, 48 GB, macOS 27.2.1) on 2026-12-10, with no other job of this project running (1-minute load average 3 to 5); the `-8bit` rows on 2026-12-11, and they give the float16 figure of that day beside their own",
   "variants": {
     "nano-fp32": {
       "recommended": "Mac with Apple silicon, when the output must equal the reference. Recommended compute units: encoder and CrossKV on the GPU, decoder on the CPU",
       "parity": "Same tokens and text as the reference in 57 of 57 cases; logits within 4.2e-5",
       "speed": "54 times real time; 3.2 ms per decoder step",
       "memory": "0.5 to 0.6 GB",
-      "sources": ["docs/benchmarks.md"]
+      "sources": [
+        "docs/benchmarks.md"
+      ]
     },
     "nano-fp16": {
-      "recommended": "Mac with Apple silicon: the smallest and fastest variant. Recommended compute units: encoder on the GPU, CrossKV and decoder on the Neural Engine",
+      "recommended": "Mac with Apple silicon, and iPhone: the Nano variant closest to the original among those that run on the Neural Engine. Recommended compute units: encoder on the GPU, CrossKV and decoder on the Neural Engine",
       "parity": "Same tokens as the reference in 56 of 57 cases; the one difference is at a near-tie (reference top-two logit gap 0.00059)",
       "speed": "84 times real time; 2.2 to 2.3 ms per decoder step. With the decoder on the CPU: 133 to 136 times real time, and one more near-tie differs (gap 0.034)",
       "memory": "0.3 GB",
-      "sources": ["docs/benchmarks.md"]
+      "sources": [
+        "docs/benchmarks.md"
+      ]
+    },
+    "nano-8bit": {
+      "recommended": "Mac with Apple silicon, when the download size matters: `nano-fp16` with its weights stored in 8 bits, half the size at the same word error rates. Recommended compute units as `nano-fp16`. Not measured on an iPhone yet",
+      "parity": "Same tokens as the reference in 55 of 57 cases (56 of 57 with all three models on the Neural Engine); the differences are at near-ties (reference top-two logit gaps 0.0009 and 0.031)",
+      "speed": "112 to 146 times real time and 1.1 to 1.4 ms per decoder step on 2026-12-11, when `nano-fp16` gave 108 to 110 on the same machine",
+      "memory": "0.3 GB (up to 0.6 GB during the first load)",
+      "sources": [
+        "docs/compression.md"
+      ]
     },
     "2b-fp32": {
       "recommended": "Mac with Apple silicon, when the output must equal the reference. Recommended compute units: encoder and CrossKV on the GPU, decoder on the CPU",
       "parity": "Same tokens and text as the reference in 57 of 57 cases; logits within 3.6e-5",
       "speed": "23 times real time; 5.9 ms per decoder step",
       "memory": "0.6 to 0.7 GB",
-      "sources": ["docs/benchmarks.md"]
+      "sources": [
+        "docs/benchmarks.md"
+      ]
     },
     "2b-fp16": {
       "recommended": "Mac with Apple silicon. Recommended compute units: encoder on the GPU, CrossKV and decoder on the Neural Engine. Not for iPhone: the 3.7 GB encoder does not run on the Neural Engine",
       "parity": "Same tokens as the reference in 57 of 57 cases with the recommended units; 55 of 57 with the decoder on the CPU, differing only at a near-tie (reference gap 0.0035)",
       "speed": "42 to 44 times real time; 3.8 to 4.0 ms per decoder step; 91 ms per 35 s encoder window. With the decoder on the CPU: 55 to 61 times real time",
       "memory": "2.2 GB",
-      "sources": ["docs/benchmarks.md"]
+      "sources": [
+        "docs/benchmarks.md"
+      ]
+    },
+    "2b-8bit": {
+      "recommended": "Mac with Apple silicon: `2b-fp16` with its weights stored in 8 bits, half the size at the same word error rates. Recommended compute units as `2b-fp16`. Not for iPhone yet: the Neural Engine takes its encoder but computes it wrongly, so its `runtime.ios` names the CPU for the encoder, which is not measured on a phone",
+      "parity": "Same tokens as the reference in 54 of 57 cases; the differences are at near-ties (reference gaps 0.0035 and 0.051)",
+      "speed": "64 to 66 times real time and 1.9 ms per decoder step on 2026-12-11, when `2b-fp16` gave 56 to 57 on the same machine; 107 to 115 ms per 35 s encoder window",
+      "memory": "2.2 GB (2.4 GB during the first load)",
+      "sources": [
+        "docs/compression.md"
+      ]
     }
   }
 }

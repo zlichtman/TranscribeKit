@@ -187,6 +187,12 @@ def test_repository_files(variant, tmp_path):
     assert "not made, endorsed" in notice and "{{" not in notice
 
 
+def test_examples_name_nano_fp16_when_the_release_holds_it():
+    # A smaller variant sorts first in the tables; the examples still name the variant measured most widely.
+    assert P.example_variant([{"variant": "nano-8bit"}, {"variant": "nano-fp16"}, {"variant": "2b-fp16"}]) == "nano-fp16"
+    assert P.example_variant([{"variant": "2b-8bit"}, {"variant": "2b-fp16"}]) == "2b-8bit"
+
+
 def test_wrong_license_text_is_refused(variant, tmp_path):
     _run(variant, tmp_path)
     templates = tmp_path / "templates"

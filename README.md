@@ -29,15 +29,18 @@ both Apache 2.0.
 
 ## Models
 
-Each variant is one model at one precision. The converted models are on Hugging Face, at
+Each variant is one model at one precision; an `-8bit` variant is the float16 model with its
+weights stored in 8 bits, at half the size. The converted models are on Hugging Face, at
 [Pentode/cohere-transcribe-2.0-coreml](https://huggingface.co/Pentode/cohere-transcribe-2.0-coreml),
 and the library downloads the variant you name from there the first time it is needed.
 
 | Variant | Size | Same tokens as the PyTorch original | Speed | App memory |
 | --- | --- | --- | --- | --- |
 | `nano-fp16` | 0.9 GB | 56 of 57 test cases | 84 times real time | 0.3 GB |
+| `nano-8bit` | 0.5 GB | 55 of 57 | 112 to 146 times real time | 0.3 GB |
 | `nano-fp32` | 1.8 GB | 57 of 57 | 54 times real time | 0.5 to 0.6 GB |
 | `2b-fp16` | 4.3 GB | 57 of 57 | 42 to 44 times real time | 2.2 GB |
+| `2b-8bit` | 2.2 GB | 54 of 57 | 64 to 66 times real time | 2.2 GB |
 | `2b-fp32` | 8.5 GB | 57 of 57 | 23 times real time | 0.6 to 0.7 GB |
 
 - The 57 test cases are the 28 clips that ship with the original models, in verbatim and
@@ -45,17 +48,24 @@ and the library downloads the variant you name from there the first time it is n
   identical to the original's, not merely a similar text.
 - The one difference of `nano-fp16` is at a step where the original's two most likely
   tokens are almost equally likely (a full stop against a comma), so float16 rounding picks
-  the other one.
+  the other one. The differences of the `-8bit` variants are at near-ties as well (the
+  original's two best tokens within 0.06 logits).
+- The `-8bit` rows were measured a day later, when the same Mac gave 108 to 110 times real
+  time for `nano-fp16` and 56 to 57 for `2b-fp16`. So the 8-bit variants are about 25%
+  (Nano) and 15% (2B) faster than the float16 variants they are made from, and the float16
+  rows of this table are due to be measured again
+  ([docs/compression.md](docs/compression.md)).
 - Speed and memory were measured on one Mac (Apple M5 Pro, macOS 27.2) on 28 clips, 488 s
-  of audio. Start with `nano-fp16`.
+  of audio. Start with `nano-fp16`, or with `nano-8bit` where the size of the download
+  matters.
 - App memory is the peak of what the system charges to the process (its physical
   footprint). It is not the RAM a variant needs: it leaves out the model's weights, which
   the GPU reads from memory-mapped files that the system keeps in memory while they are in
-  use, so plan for about the variant's size on top. `2b-fp16` stands out because Core ML
-  also holds 1.9 GB of GPU memory of its own for that model, against 0.1 to 0.2 GB for the
-  other three. The figure is steady and repeatable, and it does not come from this
-  project's conversion settings: a plain float16 conversion of the 2B encoder shows the
-  same ([docs/benchmarks.md](docs/benchmarks.md)).
+  use, so plan for about the variant's size on top. `2b-fp16` and `2b-8bit` stand out
+  because Core ML also holds 1.9 GB of GPU memory of its own for the 2B encoder computed in
+  float16, against 0.1 to 0.2 GB for the others. The figure is steady and repeatable, and
+  it does not come from this project's conversion settings: a plain float16 conversion of
+  the 2B encoder shows the same ([docs/benchmarks.md](docs/benchmarks.md)).
 - Not measured yet: other Macs, and speed on an iPhone or iPad (what is known about
   iPhones is under Limits).
 
@@ -71,8 +81,10 @@ subsets of public test sets: 1,817 utterances, 5.3 hours of audio.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `nano-fp32` | 1.09 | 2.55 | 4.62 | 4.25 | 1 of 100 |
 | `nano-fp16` | 1.09 | 2.55 | 4.61 | 4.26 | 1 of 100 |
+| `nano-8bit` | 1.09 | 2.55 | 4.60 | 4.23 | 1 of 100 |
 | `2b-fp32` | 0.99 | 2.13 | 3.63 | 2.96 | 0 of 100 |
 | `2b-fp16` | 0.99 | 2.13 | 3.62 | 2.96 | 0 of 100 |
+| `2b-8bit` | 1.03 | 2.13 | 3.62 | 2.96 | 0 of 100 |
 
 - Every variant is within 0.05 points of the original PyTorch model on the same audio. The
   one exception is in the port's favour: the original Nano model falls into a repetition
@@ -81,7 +93,9 @@ subsets of public test sets: 1,817 utterances, 5.3 hours of audio.
 - Same tokens as the original, utterance by utterance: `2b-fp32` 1,817 of 1,817,
   `nano-fp32` 1,815 (the other two are where a guard acts), `2b-fp16` 1,813, `nano-fp16`
   1,806. Every float16 difference is at a step where the original's two best tokens are
-  nearly tied, and the port then writes the original's second choice.
+  nearly tied, and the port then writes the original's second choice. The 8-bit variants
+  change more near-ties (`2b-8bit` 1,799, `nano-8bit` 1,789), and no test set comes out worse
+  than with the float16 variant they are made from.
 - Conditions: verbatim mode, language given, each variant's recommended compute units,
   scored as the Open ASR Leaderboard scores (its normalizers and alignment), on an M5 Pro
   Mac in December 2026.
@@ -96,8 +110,9 @@ Intervals, tables per set and per language, and the method:
 ## Use
 
 Requirements: macOS 15 or later on Apple silicon, Swift 6. iOS 18 is a build target of the
-package. On an iPhone use `nano-fp16`, which runs on the Neural Engine there; see Limits for
-what was found on a device.
+package. On an iPhone use `nano-fp16`, which runs on the Neural Engine there (`nano-8bit` is
+made for the same setting at half the download, and is not measured on a phone yet); see
+Limits for what was found on a device.
 
 1. Add the package. In Xcode: File, Add Package Dependencies, and paste
    `https://github.com/zlichtman/TranscribeKit`; the app's deployment target must be
@@ -274,9 +289,12 @@ settings are in [docs/research/11-precision-float16-ane.md](docs/research/11-pre
   - `nano-fp16` on the Neural Engine loaded and transcribed on the phone, but its speed and
     memory there have not been measured. The float32 variants are meant for Macs.
     `2b-fp16` is not suited to phones: its 3.7 GB encoder does not run on the Neural Engine.
+    The 2.0 GB encoder of `2b-8bit` does load there, but the Neural Engine computes it
+    wrongly, so that variant names the CPU for its encoder on iOS; this was not tried on a
+    phone. `nano-8bit` has not been measured on a phone either.
   Details: [docs/benchmarks.md](docs/benchmarks.md), "On an iPhone".
-- **float16 variants are not always token-identical** to the original. Use an `-fp32`
-  variant when exact agreement matters.
+- **`-fp16` and `-8bit` variants are not always token-identical** to the original. Use an
+  `-fp32` variant when exact agreement matters.
 - **The accuracy test uses subsets** of the public test sets (1,817 utterances). It shows
   that the conversions match the original; for accuracy on the full sets, see the figures
   Cohere publishes on the original models' cards.

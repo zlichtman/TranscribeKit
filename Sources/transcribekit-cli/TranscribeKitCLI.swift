@@ -272,7 +272,7 @@ struct ModelSource: ParsableArguments {
     @Option(help: "A variant folder: config.json, tokenizer.json and the three models.")
     var modelDir: String?
 
-    @Option(help: "A variant to download on first use (nano-fp16, nano-fp32, 2b-fp16, 2b-fp32); needs --repo.")
+    @Option(help: "A variant to download on first use (nano-fp16, nano-8bit, nano-fp32, 2b-fp16, 2b-8bit, 2b-fp32); needs --repo.")
     var model: String?
 
     @Option(help: "The Hugging Face repository holding the variants, OWNER/NAME (on https://huggingface.co, or the mirror HF_ENDPOINT names).")
@@ -331,7 +331,7 @@ struct Download: AsyncParsableCommand {
         new version beside the old one. HF_TOKEN may hold an access token, HF_ENDPOINT a mirror.
         """)
 
-    @Option(help: "The variant (nano-fp16, nano-fp32, 2b-fp16, 2b-fp32).")
+    @Option(help: "The variant (nano-fp16, nano-8bit, nano-fp32, 2b-fp16, 2b-8bit, 2b-fp32).")
     var model: String
 
     @Option(help: "The Hugging Face repository holding the variants, OWNER/NAME.")

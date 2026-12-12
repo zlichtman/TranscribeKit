@@ -39,6 +39,8 @@ encoder fits the Neural Engine?
   for its encoder on iOS, which was not tried on a phone.
 - **Recommended for publication**: `nano-8bit` now. `2b-8bit` as a smaller Mac variant if the
   owner wants one, with the iPhone caveat stated; it does not yet do what it was wanted for.
+- **Published on 2026-12-12**: both, in the same repository as the other variants
+  (`Pentode/cohere-transcribe-2.0-coreml`), with the iPhone caveat in the model card.
 
 ## What was compared
 
@@ -678,21 +680,15 @@ they are. Checked by loading them: the `weights` entry of `config.json` is ignor
 `"precision": "fp16"` keeps the float16 rules (tensor types, the parity rule, the iOS fallback),
 and the variant names pass.
 
-To publish them, these places name the four existing variants and would need the new ones
-(none was changed here):
+When they were published (2026-12-12), the places that name the variants were brought up to
+date: `release/variants.json` (the measured facts the model card shows), the model card and
+notice templates (the notice states the change to the weights, as the license asks), the
+README's tables, the command-line help, and the demo app's download list. The card's examples
+still name `nano-fp16` (`ctk.package.EXAMPLE_VARIANT`): it is the variant measured most widely,
+and `nano-8bit` has not run on a phone under measurement yet.
 
-- `release/variants.json`: the measured facts per variant for the model card. Without an entry
-  `python -m ctk.package` writes "not measured yet" in the card.
-- The demo app's list of published models with their sizes, which is what it offers for
-  download (the demo app is not part of the public repository).
-- `Sources/transcribekit-cli/TranscribeKitCLI.swift`, lines 275 and 334: help texts that list the
-  variants.
-- The README's and the model card's variant tables.
+One caution:
 
-Two cautions:
-
-- `python -m ctk.package` with no arguments packages every folder under `work.nosync/coreml`,
-  which now includes the new ones. Name the variants to package until they are meant to go out.
 - On iOS the runtime follows `runtime.ios` of the config. For `2b-8bit` that is the CPU for the
   encoder, for the reason above. An app that overrides it with the Neural Engine gets wrong
   transcripts from this variant.
@@ -721,7 +717,7 @@ Two cautions:
   showed their one consistent loss.
 - Whether the result of another port (plain 8-bit ruins the 2B encoder) can be reproduced with
   its own settings: its conversion is not public.
-- Nothing was uploaded.
+- A download of the published 8-bit variants on any machine but the one that built them.
 
 ## How to repeat
 
