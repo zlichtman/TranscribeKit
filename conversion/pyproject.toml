@@ -1,0 +1,29 @@
+[project]
+name = "ctk"
+version = "0.1.0"
+description = "Conversion toolkit: Cohere Transcribe 2 (cohere_asr_v2) from PyTorch to Core ML, with parity checks"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+    "torch==2.7.1",
+    "transformers==5.27.0",
+    "coremltools==9.0",
+    "numpy",
+    "soundfile",
+    "soxr",
+    "safetensors",
+    "huggingface-hub",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "jiwer", "scipy", "scikit-learn", "librosa", "tqdm"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["ctk"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
