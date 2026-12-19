@@ -39,9 +39,16 @@ package struct VariantConfiguration: Decodable, Sendable, Equatable {
         /// Format 2: the cache slots of `step_<S>`, one per entry of `crossFrames`, ascending; the last is
         /// `maxTokens`.
         package let cacheSlots: [Int]?
+        /// Format 2, optional: the sequences each `lanes<B>_<S>` function steps in one call (B); nil when the
+        /// variant has no lane functions (`LaneSet`).
+        package let lanes: Int?
+        /// Format 2 with `lanes`: the cache slots of `lanes<B>_<S>`, one per entry of `crossFrames` (nil: those of
+        /// `step_<S>`).
+        package let laneCacheSlots: [Int]?
 
         enum CodingKeys: String, CodingKey {
             case kind, numLayers, hiddenSize, numHeads, headDim, vocabSize, maxTokens, promptTokens, crossFrames, cacheSlots
+            case lanes, laneCacheSlots
             case numKVHeads = "numKvHeads"
         }
     }
@@ -142,6 +149,7 @@ package struct VariantConfiguration: Decodable, Sendable, Equatable {
     package static func windowFunction(_ featureFrames: Int) -> String { "window_\(featureFrames)" }
     package static func prefillFunction(_ crossFrames: Int) -> String { "prefill_\(crossFrames)" }
     package static func stepFunction(_ crossFrames: Int) -> String { "step_\(crossFrames)" }
+    package static func lanesFunction(_ crossFrames: Int, lanes: Int) -> String { "lanes\(lanes)_\(crossFrames)" }
 
     /// Format 2: the windows to load on `platform`: those `runtime.<platform>.windows` names (a comma-separated
     /// list; the full window is always among them), or all of the variant's. The list belongs to the compute

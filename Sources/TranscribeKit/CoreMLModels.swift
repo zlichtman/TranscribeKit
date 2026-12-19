@@ -89,7 +89,8 @@ package final class LoadingProgressReporter: Sendable {
 
     /// A reporter for a load of `folder`: a compile step for each package without a cached compiled copy in
     /// `compiledModelCache`, a load step for each model (in format 2, for each function the load waits for: all
-    /// that this platform uses, or with `essentialsOnly` the full window and the largest decoder size), and the
+    /// that this platform uses, lane functions included, or with `essentialsOnly` the full window and the largest
+    /// decoder size), and the
     /// warm-up. `followsWindowRecommendations`: as for `WindowedLoader`.
     package init(folder: ModelFolder, compiledModelCache: URL, essentialsOnly: Bool = false,
                  followsWindowRecommendations: Bool = true, handler: @escaping @Sendable (ModelLoadingProgress) -> Void) {
@@ -100,7 +101,9 @@ package final class LoadingProgressReporter: Sendable {
         let configuration = folder.configuration
         let platform = VariantConfiguration.currentPlatform
         let windows = configuration.windows(platform: platform, followingRecommendation: followsWindowRecommendations)
-        let functions = essentialsOnly ? 3 : windows.count + 2 * configuration.decoderSizes(platform: platform).count
+        let sizes = configuration.decoderSizes(platform: platform).count
+        let lanes = configuration.decoder.lanes == nil ? 0 : sizes
+        let functions = essentialsOnly ? 3 : windows.count + 2 * sizes + lanes
         let loads = configuration.isWindowed ? functions : folder.models.count
         stepCount = compiles + loads + 1
     }
@@ -347,6 +350,38 @@ package final class WindowedLoader: Sendable {
                           ("new_values", slot, interModelType)]))
         return (WindowedModels.Decoder(size: size, prefill: prefill.model, step: step.model),
                 [prefill.name: prefill.seconds, step.name: step.seconds])
+    }
+
+    /// Loads the lane function of the decoder size `size` (`lanes<B>_<S>`), or nil when the variant has none.
+    package func lanes(_ size: VariantConfiguration.DecoderSize, progress: LoadingProgressReporter? = nil)
+        async throws(TranscriptionError) -> (model: MLModel, lanes: Int, seconds: [String: TimeInterval])?
+    {
+        let d = configuration.decoder
+        guard let lanes = d.lanes, lanes >= 2 else { return nil }
+        let name = VariantConfiguration.lanesFunction(size.crossFrames, lanes: lanes)
+        let loaded = try await ModelLoader.load(decoderURL, name: "TextDecoder", function: name, units: decoderUnits,
+                                                progress: progress)
+        let cross = [lanes, d.numLayers, d.numHeads, size.crossFrames, d.headDim]
+        let slots = laneSlots(size)
+        let cache = [lanes, d.numLayers, d.numKVHeads, slots, d.headDim]
+        let slot = [lanes, d.numLayers, d.numKVHeads, 1, d.headDim]
+        try check(ModelLoader.interfaceProblems(
+            loaded.model, "TextDecoder \(name)",
+            inputs: [("input_ids", [lanes, 1], .int32), ("position", [lanes], .int32),
+                     ("self_keys", cache, interModelType), ("self_values", cache, interModelType),
+                     ("cross_keys", cross, interModelType), ("cross_values", cross, interModelType),
+                     ("encoder_mask", [lanes, size.crossFrames], .float32)],
+            outputs: [("logits", [lanes, d.vocabSize], .float32), ("new_keys", slot, interModelType),
+                      ("new_values", slot, interModelType)]))
+        return (loaded.model, lanes, [loaded.name: loaded.seconds])
+    }
+
+    /// The cache slots of the lane function of `size`.
+    package func laneSlots(_ size: VariantConfiguration.DecoderSize) -> Int {
+        let d = configuration.decoder
+        guard let frames = d.crossFrames, let slots = d.laneCacheSlots, let index = frames.firstIndex(of: size.crossFrames),
+              index < slots.count else { return size.cacheSlots }
+        return slots[index]
     }
 
     /// The full window and the largest decoder size: what runs any chunk.

@@ -72,10 +72,12 @@ struct ModelTests {
             return
         }
         // Format 2: first what runs any audio (the full window and the largest decoder size's two functions) and
-        // its warm-up, then a loading step for each further window and two for each further size.
+        // its warm-up, then a loading step for each further window and two for each further size, and last one
+        // for the lane function of each size, if the variant has them.
         let platform = VariantConfiguration.currentPlatform
         let windows = configuration.windows(platform: platform).count
-        let functions = windows + 2 * configuration.decoderSizes(platform: platform).count
+        let sizes = configuration.decoderSizes(platform: platform).count
+        let functions = windows + 2 * sizes + (configuration.decoder.lanes == nil ? 0 : sizes)
         #expect(steps.map(\.step) == [.loading, .loading, .loading, .warmingUp]
             + [ModelLoadingProgress.Step](repeating: .loading, count: functions - 3), "\(steps)")
         #expect(steps.prefix(4).map(\.model) == ["AudioEncoder", "TextDecoder", "TextDecoder", nil])
@@ -112,7 +114,8 @@ struct ModelTests {
         #expect(engine.loadedWindows.last == 3500 && engine.loadedDecoderSizes.last == 438)
         let early = try engine.transcribe(audio, options: options)
         #expect(early.text == testCase.meta.text)
-        guard platformWindows.count + sizes.count > 2 else {
+        let laneFunctions = configuration.decoder.lanes == nil ? 0 : sizes.count
+        guard platformWindows.count + sizes.count + laneFunctions > 2 else {
             // A platform whose config names the full sizes alone (iOS, until a phone is measured) loads all at once.
             #expect(engine.isFullyLoaded && engine.remainingLoad == nil)
             #expect(engine.loadedWindows == [3500] && engine.loadedDecoderSizes == [438])
@@ -127,7 +130,7 @@ struct ModelTests {
         #expect(engine.loadedWindows == platformWindows)
         #expect(engine.loadedDecoderSizes == sizes)
         let timings = try #require(engine.backgroundLoadTimings)
-        #expect(timings.load.count == platformWindows.count - 1 + 2 * (sizes.count - 1), "\(timings)")
+        #expect(timings.load.count == platformWindows.count - 1 + 2 * (sizes.count - 1) + laneFunctions, "\(timings)")
         print("background load: \(timings)")
 
         // The public face of the same: usable at once, and fully loaded after the wait.

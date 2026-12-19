@@ -19,6 +19,11 @@ protocol EngineBackend: AnyObject {
     /// the decoder is not.
     func encode(_ features: LogMelFeatures, whileDecoding: Bool) throws -> MLMultiArray
 
+    /// The encoder output of one chunk as an array of its own (`[1, valid frames, D]`), safe to call from several
+    /// threads at once: the lanes' encoder threads (`TranscriptionEngine.transcribeInLanes`). `preferring`: the
+    /// compute units of the window to use when a window there holds the chunk.
+    func encodeCopy(_ features: LogMelFeatures, preferring units: ComputeUnits?) throws -> MLMultiArray
+
     /// A decoder started on a chunk's encoder output (at least `validEncoderFrames` rows): the next thing to feed
     /// it is the prompt. The decoder is reused: the next call starts it again.
     func startDecoder(encoderOutput: MLMultiArray, validEncoderFrames: Int) throws -> any TokenDecoder
@@ -35,6 +40,10 @@ protocol EngineBackend: AnyObject {
     /// frames, both ascending. A piece loaded in the background joins when the next chunk starts.
     var windowLengths: [Int] { get }
     var decoderSizes: [Int] { get }
+
+    /// The lane sets loaded so far (`LaneSet`), by cross-attention length, ascending; empty when the variant has
+    /// no lane functions or they are not loaded yet. Sets loaded in the background join at this call.
+    func laneSets() -> [LaneSet]
 }
 
 /// The pieces of a variant a backend runs without, and their loading (docs/windows.md, "Loading").
@@ -85,6 +94,18 @@ final class ClassicBackend: EngineBackend {
 
     var interModelType: MLMultiArrayDataType { models.interModelType }
     var remainder: (any RemainingLoad)? { nil }
+    func laneSets() -> [LaneSet] { [] }
+
+    func encodeCopy(_ features: LogMelFeatures, preferring units: ComputeUnits?) throws -> MLMultiArray {
+        lock.lock()
+        defer { lock.unlock() }
+        let output = try encode(features, whileDecoding: false)
+        let frames = VariantConfiguration.encoderFrameCount(featureFrames: features.frameCount)
+        let copy = try MultiArrays.make([1, frames, output.shape[2].intValue], interModelType)
+        MultiArrays.copyRows(output, into: copy, rows: frames)
+        return copy
+    }
+    private let lock = NSLock()
     var windowLengths: [Int] { [configuration.encoder.maxFeatureFrames] }
     var decoderSizes: [Int] { [configuration.encoder.maxEncoderFrames] }
 
@@ -164,6 +185,8 @@ final class WindowedBackend: EngineBackend {
     fileprivate final class Window {
         let featureFrames: Int
         let units: ComputeUnits
+        /// Held while the window runs from `encodeCopy`, where several threads may encode.
+        let lock = NSLock()
         private let model: MLModel
         private let melBins: Int
         private let features: MLMultiArray
@@ -210,6 +233,9 @@ final class WindowedBackend: EngineBackend {
     private let decoderUnits: ComputeUnits
     private let decoderSession: WindowedDecoderSession
     private let remaining: Remainder?
+    /// The lane sets in use, ascending; sets loaded on another thread wait in `laneArrivals`.
+    private var lanes: [LaneSet] = []
+    private let laneArrivals = Mailbox<LaneSet>()
 
     var remainder: (any RemainingLoad)? { remaining }
 
@@ -230,19 +256,58 @@ final class WindowedBackend: EngineBackend {
         decoderUnits = loader.decoderUnits
         decoderSession = try WindowedDecoderSession(decoder: essentials.decoder, configuration: config,
                                                     type: loader.interModelType)
-        let pieces = Remainder.order(windows: loader.windowLengths.dropLast(), sizes: loader.decoderSizes.dropLast())
+        var pieces = Remainder.order(windows: loader.windowLengths.dropLast(), sizes: loader.decoderSizes.dropLast())
+        if config.decoder.lanes != nil {
+            pieces += loader.decoderSizes.map(Remainder.Piece.lanes)
+        }
         remaining = pieces.isEmpty ? nil : Remainder(loader: loader, pieces: pieces, windowArrivals: windowArrivals,
-                                                     decoderSession: decoderSession)
+                                                     decoderSession: decoderSession, laneArrivals: laneArrivals,
+                                                     largest: essentials.decoder)
+    }
+
+    func laneSets() -> [LaneSet] {
+        for set in laneArrivals.takeAll() where !lanes.contains(where: { $0.crossFrames == set.crossFrames }) {
+            lanes.insert(set, at: lanes.firstIndex { $0.crossFrames > set.crossFrames } ?? lanes.count)
+        }
+        return lanes
     }
 
     var windowLengths: [Int] { windows.map(\.featureFrames) }
     var decoderSizes: [Int] { decoderSession.crossFrameSizes }
 
     func encode(_ features: LogMelFeatures, whileDecoding: Bool) throws -> MLMultiArray {
+        let window = windowsLock.withLock {
+            admitWindows()
+            return window(for: features.frameCount, whileDecoding: whileDecoding)
+        }
+        return try window.encode(features)
+    }
+
+    func encodeCopy(_ features: LogMelFeatures, preferring units: ComputeUnits?) throws -> MLMultiArray {
+        let window = windowsLock.withLock {
+            admitWindows()
+            let holding = windows.filter { $0.featureFrames >= features.frameCount }
+            guard let shortest = holding.first else {
+                preconditionFailure("\(features.frameCount) frames, encoder windows \(windowLengths)")
+            }
+            return units.flatMap { units in holding.first { $0.units == units } } ?? shortest
+        }
+        let frames = VariantConfiguration.encoderFrameCount(featureFrames: features.frameCount)
+        return try window.lock.withLock {
+            let output = try window.encode(features)
+            let copy = try MultiArrays.make([1, frames, configuration.encoder.hiddenSize], interModelType)
+            MultiArrays.copyRows(output, into: copy, rows: frames)
+            return copy
+        }
+    }
+
+    /// The windows used by the encode calls; `windowsLock` guards the list where the lanes encode on two threads.
+    private let windowsLock = NSLock()
+
+    private func admitWindows() {
         for window in windowArrivals.takeAll() where !windows.contains(where: { $0.featureFrames == window.featureFrames }) {
             windows.insert(window, at: windows.firstIndex { $0.featureFrames > window.featureFrames } ?? windows.count)
         }
-        return try window(for: features.frameCount, whileDecoding: whileDecoding).encode(features)
     }
 
     /// The window a chunk of `frames` feature frames runs in: the shortest that holds it. While the decoder is at
@@ -296,12 +361,14 @@ final class WindowedBackend: EngineBackend {
         enum Piece: Equatable {
             case window(Int)
             case decoder(VariantConfiguration.DecoderSize)
+            /// The lane function of a decoder size, loaded after everything else: batches and long audio only.
+            case lanes(VariantConfiguration.DecoderSize)
 
             /// The feature frames of the longest audio the piece serves (an encoder frame is eight of them).
             var reach: Int {
                 switch self {
                 case .window(let frames): frames
-                case .decoder(let size): size.crossFrames * 8
+                case .decoder(let size), .lanes(let size): size.crossFrames * 8
                 }
             }
         }
@@ -319,21 +386,28 @@ final class WindowedBackend: EngineBackend {
         private let windowArrivals: Mailbox<Window>
         /// Used for `makeSize` and its `arrivals` only, both safe beside the thread that decodes.
         private let decoderSession: WindowedDecoderSession
+        private let laneArrivals: Mailbox<LaneSet>
+        /// The prefill of each decoder size loaded so far, by cross-attention length: a lane set starts its chunks
+        /// with it.
+        private var prefills: [Int: MLModel] = [:]
         private let lock = NSLock()
         private var seconds = ModelLoadTimings()
         private var finished = false
         private var skipped: [String] = []
 
-        init(loader: WindowedLoader, pieces: [Piece], windowArrivals: Mailbox<Window>, decoderSession: WindowedDecoderSession) {
+        init(loader: WindowedLoader, pieces: [Piece], windowArrivals: Mailbox<Window>, decoderSession: WindowedDecoderSession,
+             laneArrivals: Mailbox<LaneSet>, largest: WindowedModels.Decoder) {
             self.loader = loader
             self.pieces = pieces
             self.windowArrivals = windowArrivals
             self.decoderSession = decoderSession
+            self.laneArrivals = laneArrivals
+            prefills[largest.size.crossFrames] = largest.prefill
         }
 
         var functionCount: Int {
             pieces.reduce(0) { count, piece in
-                if case .window = piece { count + 1 } else { count + 2 }
+                if case .decoder = piece { count + 2 } else { count + 1 }
             }
         }
 
@@ -349,6 +423,9 @@ final class WindowedBackend: EngineBackend {
             case .decoder(let size):
                 (2 * loader.decoderBytes, [VariantConfiguration.prefillFunction(size.crossFrames),
                                            VariantConfiguration.stepFunction(size.crossFrames)])
+            case .lanes(let size):
+                (loader.decoderBytes, [VariantConfiguration.lanesFunction(size.crossFrames,
+                                                                          lanes: loader.configuration.decoder.lanes ?? 0)])
             }
         }
 
@@ -380,6 +457,22 @@ final class WindowedBackend: EngineBackend {
                     first = try WindowedDecoderSession.firstPredictions(loaded.decoder, configuration: config,
                                                                         type: loader.interModelType, prompt: prompt)
                     decoderSession.arrivals.put(try decoderSession.makeSize(loaded.decoder))
+                    prefills[size.crossFrames] = loaded.decoder.prefill
+                case .lanes(let size):
+                    // A size left out for want of memory has no prefill: then its lanes are left out as well.
+                    guard let prefill = prefills[size.crossFrames],
+                          let loaded = try await loader.lanes(size, progress: progress) else { continue }
+                    load = loaded.seconds
+                    let set = try LaneSet(size: size, lanes: loaded.lanes, slots: loader.laneSlots(size), prefill: prefill,
+                                          model: loaded.model,
+                                          configuration: config, type: loader.interModelType)
+                    _ = try timed("TextDecoder.\(VariantConfiguration.lanesFunction(size.crossFrames, lanes: loaded.lanes))",
+                                  into: &first) {
+                        let output = try MultiArrays.makeShared([1, 1, config.encoder.hiddenSize], loader.interModelType)
+                        let token = try set.start(lane: 0, encoderOutput: output, validFrames: 1, prompt: prompt)
+                        _ = try set.step([(lane: 0, token: token, position: prompt.count)])
+                    }
+                    laneArrivals.put(set)
                 }
                 lock.withLock {
                     seconds.load.merge(load) { $1 }

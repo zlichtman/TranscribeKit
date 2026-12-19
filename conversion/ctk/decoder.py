@@ -396,6 +396,65 @@ class StatefulTextDecoderStep(_StepBase):
         return self._logits(hidden)
 
 
+class LaneStep(_StepBase):
+    """The explicit step for `lanes` sequences at once, each with its own token, position, cache and audio.
+
+    The linear layers run on `[B, D]`, so one call reads the weights once for all lanes; attention runs per lane.
+    Every array is lane first, so that one lane's part is one contiguous block. Measured on the Neural Engine of
+    an M5 Pro (Nano, float16, 128 frames and 128 slots): 1.84 ms a call for one lane, 3.34 ms for 16 (0.21 ms a
+    token per lane); with 438 frames and 512 slots, 2.03 and 6.99 ms.
+    """
+
+    def __init__(self, reference: nn.Module, lanes: int, ne_rewrite: bool = False, max_tokens: int | None = None):
+        super().__init__(reference, ne_rewrite, max_tokens)
+        self.lanes = lanes
+
+    def forward(self, input_ids, position, self_keys, self_values, cross_keys, cross_values, encoder_mask):
+        """Consume one token in each lane.
+
+        Args:
+            input_ids: `[B, 1]` integer, each lane's token.
+            position: `[B]` integer, each token's 0-based index in its lane's sequence.
+            self_keys, self_values: `[B, L, 4, N, 128]`, each lane's cache (as in `TextDecoderStep`).
+            cross_keys, cross_values: `[B, L, 8, S, 128]`, each lane's audio, from the prefill.
+            encoder_mask: `[B, S]`, 1 for each lane's valid encoder frames and 0 for padding.
+
+        Returns:
+            `(logits [B, vocab], new_keys [B, L, 4, 1, 128], new_values [B, L, 4, 1, 128])`.
+        """
+        dims, lanes = self.dims, self.lanes
+        group = dims.num_heads // dims.num_kv_heads
+        cos, sin = self.rope_cos[position][:, None, None, :], self.rope_sin[position][:, None, None, :]
+        earlier = (self.slot_index[None, :] < position[:, None]).to(cos.dtype)
+        self_mask = F.pad((1.0 - earlier) * MASK_VALUE, (0, 1))[:, None, None, :]
+        cross_mask = ((1.0 - encoder_mask) * MASK_VALUE)[:, None, None, :]
+        hidden = self.embed_tokens[input_ids[:, 0]]
+        new_keys, new_values = [], []
+        for index, layer in enumerate(self.layers):
+            x = rms_norm(hidden, layer.input_norm, dims.rms_norm_eps)
+            query = F.linear(x, layer.self_q).view(lanes, dims.num_kv_heads, group, dims.head_dim)
+            key = F.linear(x, layer.self_k).view(lanes, dims.num_kv_heads, 1, dims.head_dim)
+            value = F.linear(x, layer.self_v).view(lanes, dims.num_kv_heads, 1, dims.head_dim)
+            query = apply_rotary(rms_norm(query, layer.self_q_norm, self.head_norm_eps), cos, sin)
+            key = apply_rotary(rms_norm(key, layer.self_k_norm, self.head_norm_eps), cos, sin)
+            keys = torch.cat((self_keys[:, index], key), dim=2)
+            values = torch.cat((self_values[:, index], value), dim=2)
+            scores = torch.matmul(query, keys.transpose(2, 3)) * self.scale + self_mask
+            attended = torch.matmul(F.softmax(scores, dim=-1), values).reshape(lanes, dims.hidden_size)
+            hidden = hidden + F.linear(attended, layer.self_o)
+            x = rms_norm(hidden, layer.cross_norm, dims.rms_norm_eps)
+            cross_query = F.linear(x, layer.cross_q).view(lanes, dims.num_heads, 1, dims.head_dim)
+            cross_query = rms_norm(cross_query, layer.cross_q_norm, self.head_norm_eps)
+            scores = torch.matmul(cross_query, cross_keys[:, index].transpose(2, 3)) * self.scale + cross_mask
+            attended = torch.matmul(F.softmax(scores, dim=-1), cross_values[:, index]).reshape(lanes, dims.hidden_size)
+            hidden = hidden + F.linear(attended, layer.cross_o)
+            x = rms_norm(hidden, layer.mlp_norm, dims.rms_norm_eps)
+            hidden = hidden + F.linear(self.silu(F.linear(x, layer.mlp_gate)) * F.linear(x, layer.mlp_up), layer.mlp_down)
+            new_keys.append(key)
+            new_values.append(value)
+        return self._logits(hidden), torch.stack(new_keys, 1), torch.stack(new_values, 1)
+
+
 class PromptPrefill(_StepBase):
     """The start of a chunk in one call: the cross-attention keys and values, and the whole prompt.
 

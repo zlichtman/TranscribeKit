@@ -6,7 +6,7 @@ device. An unofficial port.
 
 | | |
 | --- | --- |
-| **200 times real time** on a Mac (M5 Pro) | A minute of speech in 0.3 s; 250 times real time for a batch of files. On an iPhone 16 Pro Max: 69. |
+| **200 times real time** on a Mac (M5 Pro) | A minute of speech in 0.3 s; 470 to 555 times real time for a batch of files, which decodes 16 chunks at once. On an iPhone 16 Pro Max: 70. |
 | **0.5 GB** to download | The smallest model. 14 languages. |
 | **1.1% word error rate** on LibriSpeech test-clean | The same as the original model on the same audio. |
 
@@ -39,11 +39,11 @@ iOS 18 or later, macOS 15 or later on Apple silicon, Swift 6. More under [Use](#
 | --- | --- | --- | --- |
 | iPhone | `nano-8bit` | 0.5 GB | 69 times real time (iPhone 16 Pro Max) |
 | iPhone, best accuracy (phones with 8 GB of memory) | `2b-8bit-ne` | 2.2 GB | 27 times real time |
-| Mac | `nano-8bit` | 0.5 GB | 200 times real time, 250 in a batch (M5 Pro) |
-| Mac, best accuracy | `2b-8bit-ne` | 2.2 GB | 91 to 95 times real time, 131 to 139 in a batch |
+| Mac | `nano-8bit` | 0.5 GB | 200 times real time, about 470 in a batch (M5 Pro) |
+| Mac, best accuracy | `2b-8bit-ne` | 2.2 GB | 91 to 95 times real time, about 120 to 140 in a batch |
 | Output identical to the original model | `nano-fp32` or `2b-fp32` | 1.8 or 8.5 GB | 44 to 54, or 22 to 23 times real time |
 
-iPhone figures are from version 0.1.0; 0.2.0 has not been measured on a phone yet (see Limits).
+iPhone figures: `nano-8bit` measured with 0.2.0 (70 times real time, against 69 for 0.1.0); `2b-8bit-ne` with 0.1.0.
 
 All seven models, with accuracy and memory, are under [Models](#models).
 
@@ -110,7 +110,10 @@ and the library downloads the variant you name from there the first time it is n
   `nano-8bit` and `2b-8bit` the 0.1.0 column comes from those rounds; for `2b-8bit-ne` it
   gives the two sets measured (Monsoon and Earnings-22). The other 0.1.0 figures were taken
   on the 28 clips that ship with the original models. One batch call
-  (`transcribe(contentsOf: [URL])`) is faster still: about 250 times real time for
+  (`transcribe(contentsOf: [URL])`) is faster still, and from version 0.3 decodes up to 16 chunks in one
+  call ("lanes"): 469 times real time for `nano-8bit` over the same four sets and 555 over all eight quick sets,
+  measured at background priority against 142 one chunk at a time ([docs/windows.md](docs/windows.md), "Lanes").
+  In 0.2 the batch call reached about 250 times real time for
   `nano-8bit`, 126 for `2b-8bit`, 131 to 139 for `2b-8bit-ne`
   ([docs/windows.md](docs/windows.md), "Results").
 - The speed-up comes from shorter encoder windows for short audio, a decoder that reads a
@@ -197,7 +200,7 @@ found on a device.
    ```swift
    platforms: [.macOS(.v15), .iOS(.v18)],   // or later; the build fails without this line
    dependencies: [
-       .package(url: "https://github.com/zlichtman/TranscribeKit", from: "0.2.0"),
+       .package(url: "https://github.com/zlichtman/TranscribeKit", from: "0.3.0"),
    ],
    targets: [
        .target(name: "YourApp", dependencies: [
@@ -286,8 +289,11 @@ The design, what is verified and what is not: [docs/model-download.md](docs/mode
 - **Several files at once.** `transcriber.transcribe(contentsOf: [url1, url2, ...])` returns
   one result per file and is faster than a call per file: while one file is decoded, the
   next is read and run through the audio encoder on another thread. A file that fails (a
-  missing file, unreadable audio) does not stop the others. Long recordings get the same
-  treatment between their 35 s windows in every call.
+  missing file, unreadable audio) does not stop the others. From version 0.3 such a batch,
+  and one recording longer than 35 s, is decoded in lanes: one decoder call advances up to
+  16 chunks at once, about as fast as one call for a single chunk (469 against 142 times
+  real time for `nano-8bit`; texts the same but for near-ties). The lane functions load in
+  the background after everything else; `Configuration.decodesInLanes = false` turns them off.
 - **Ready at once.** A model is usable as soon as the part of it that runs any audio is
   loaded; the parts that make short audio faster are loaded in the background and used as
   they arrive. `await transcriber.waitUntilFullyLoaded()` waits for them, and
@@ -368,9 +374,11 @@ settings are in [docs/encoder-export.md](docs/encoder-export.md).
   downloads and no option to avoid cellular data yet. Downloading from the published
   repository has been tried on a Mac only (all four variants, an interrupted download, a
   pinned commit), and not with a private repository and a token.
-- **Version 0.2.0 has not run on an iPhone yet.** The library builds for iOS, and on a phone
-  it loads only the full-length encoder window and the largest decoder size, which should need about
-  the memory of 0.1.0 (not measured); the figures below are from 0.1.0. The package's test suite does not
+- **On an iPhone the newer versions add little speed yet.** Version 0.2.0 ran `nano-8bit` at 70 times real
+  time on an iPhone 16 Pro Max (0.1.0: 69), with the original's tokens in 56 of 57 cases and 0.9 GB of app
+  memory: a phone loads only the full-length encoder window and the largest decoder size. Loading the shorter
+  windows too gave 82 times real time but 1.6 to 2.3 GB of memory, so it is not the default. Lanes (0.3) have not
+  been measured on a phone. The figures below are from 0.1.0. The package's test suite does not
   build for iOS (some download tests start other programs).
 - **On an iPhone, only the Neural Engine is usable.**
   Measured with 0.1.0 on one device, an iPhone 16 Pro Max with iOS 27.3:

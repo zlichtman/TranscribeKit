@@ -21,6 +21,10 @@ package final class TranscriptionEngine {
     private var backgroundLoad: Task<Void, any Error>?
     /// Where the first stage of the pipeline runs (`transcribe(batch:completed:)`): at most one chunk at a time.
     private let encoderQueue = DispatchQueue(label: "TranscribeKit.encoder", qos: .userInitiated)
+    /// Where the lanes' pipeline loads audio and computes features, ahead of the encoder.
+    private let featureQueue = DispatchQueue(label: "TranscribeKit.features", qos: .userInitiated)
+    /// The lanes' second encoder thread.
+    private let secondEncoderQueue = DispatchQueue(label: "TranscribeKit.encoder.2", qos: .userInitiated)
     private let chunker: AudioChunker
     private var featureExtractor: FeatureExtractor
     private var featureExtractorDither: Double
@@ -190,6 +194,32 @@ package final class TranscriptionEngine {
                             completed: ((Int, Result<Transcription, any Error>) -> Void)? = nil)
         throws -> [Result<Transcription, any Error>]
     {
+        try transcribe(batch: items, completed: completed, lanes: true)
+    }
+
+    private func transcribe(batch items: [BatchItem], completed: ((Int, Result<Transcription, any Error>) -> Void)?,
+                            lanes: Bool) throws -> [Result<Transcription, any Error>]
+    {
+        if lanes, let sets = lanesApply(to: items) {
+            return try transcribeInLanes(items, sets: sets, completed: completed)
+        }
+        // One long recording is several chunks, which lanes decode together: load it first to see.
+        if lanes, items.count == 1, let sets = lanesApply(to: items, allowingOne: true) {
+            let item = items[0]
+            let samples: [Float]
+            do {
+                samples = try item.samples()
+            } catch {
+                let result: Result<Transcription, any Error> = .failure(error)
+                completed?(0, result)
+                return [result]
+            }
+            let loaded = BatchItem(options: item.options) { samples }
+            if chunker.chunks(of: samples).count > 1 {
+                return try transcribeInLanes([loaded], sets: sets, completed: completed)
+            }
+            return try transcribe(batch: [loaded], completed: completed, lanes: false)
+        }
         var results: [Result<Transcription, any Error>] = []
         results.reserveCapacity(items.count)
         /// The chunk being prepared on the other thread. Never left running: every way out of this call waits.
@@ -295,6 +325,385 @@ package final class TranscriptionEngine {
         return results
     }
 
+    // MARK: Lanes
+
+    /// Whether a batch of two or more items, or one item of several chunks (audio longer than 35 s), is decoded in
+    /// lanes when the variant's lane functions are loaded (`LaneSet`). Off: one chunk at a time, as
+    /// `transcribe(batch:completed:)` describes.
+    package var usesLanes = true
+
+    /// Whether `transcribe(batch:completed:)` would decode `items` in lanes now.
+    private func lanesApply(to items: [BatchItem], allowingOne: Bool = false) -> [LaneSet]? {
+        guard usesLanes, items.count >= (allowingOne ? 1 : 2) else { return nil }
+        let sets = backend.laneSets()
+        // Every chunk needs a set that holds it: the one of the full cross-attention length.
+        guard let largest = sets.last, largest.crossFrames >= configuration.encoder.maxEncoderFrames else { return nil }
+        return sets
+    }
+
+    /// An encoded chunk for the lanes, its encoder output copied out of the encoder's reused array.
+    private struct LaneChunk {
+        let job: Job
+        let itemIndex: Int
+        let index: Int
+        let range: Range<Int>
+        let output: MLMultiArray
+        let encoderFrames: Int
+        let loadingSeconds: TimeInterval
+        let featureSeconds: TimeInterval
+        let encoderSeconds: TimeInterval
+    }
+
+    /// A chunk's features, ready for the encoder.
+    private struct PreparedChunk {
+        let job: Job
+        let itemIndex: Int
+        let index: Int
+        let range: Range<Int>
+        let features: LogMelFeatures
+        let loadingSeconds: TimeInterval
+        let featureSeconds: TimeInterval
+    }
+
+    /// A chunk being decoded in a lane: the state of `GreedyDecoding.run`, kept between calls.
+    private struct LaneWork {
+        let chunk: LaneChunk
+        let maximumNewTokens: Int?
+        let repetitionStop: RepetitionStop?
+        var output: [Int] = []
+        var next = 0
+        var steps = 0
+        var seconds: TimeInterval = 0
+        var reachedLimit = false
+        var repetitionDetected = false
+        var position: Int { chunk.job.prompt.count + output.count - 1 }
+    }
+
+    /// What one thread hands the next in the lanes' pipeline, at most `capacity` entries waiting.
+    private final class LaneFeed<Item>: @unchecked Sendable {
+        enum Entry {
+            case chunk(Item)
+            case failed(Int, any Error)
+            case end
+        }
+
+        private let lock = NSLock()
+        private var entries: [Entry] = []
+        private var cancelled = false
+        private let available = DispatchSemaphore(value: 0)
+        private let room: DispatchSemaphore
+        init(capacity: Int) {
+            room = DispatchSemaphore(value: capacity)
+        }
+
+        var isCancelled: Bool { lock.withLock { cancelled } }
+
+        /// Adds an entry, waiting while the feed is full. False once the feed is cancelled: then stop.
+        func put(_ entry: Entry) -> Bool {
+            guard !isCancelled else { return false }
+            room.wait()
+            let accepted = lock.withLock {
+                if !cancelled { entries.append(entry) }
+                return !cancelled
+            }
+            if accepted { available.signal() }
+            return accepted
+        }
+
+        /// The oldest entry, waiting for one.
+        func take() -> Entry {
+            available.wait()
+            return remove()
+        }
+
+        /// The oldest entry, or nil when none is ready.
+        func takeIfReady() -> Entry? {
+            guard available.wait(timeout: .now()) == .success else { return nil }
+            return remove()
+        }
+
+        private func remove() -> Entry {
+            let entry = lock.withLock { entries.removeFirst() }
+            room.signal()
+            return entry
+        }
+
+        /// Ends the feed: a `put` waiting for room returns false, and every later one at once.
+        func cancel() {
+            lock.withLock { cancelled = true }
+            room.signal()
+        }
+
+        /// After `cancel`: a `take` waiting for an entry gets `.end`.
+        func unblock() {
+            lock.withLock { entries.append(.end) }
+            available.signal()
+        }
+    }
+
+    /// The batch in lanes. The encoder works ahead on its own thread through every chunk of every item, as far as
+    /// `LaneFeed` has room. Each chunk goes to a free lane of the smallest lane set that holds it, where the prefill
+    /// starts it; then one call steps every busy lane of a set, the set with the most busy lanes first, and a lane
+    /// whose text ends takes the next chunk at once. Items end in any order; `completed` sees them in order.
+    ///
+    /// A text that outgrows its set's cache (rare: 128 slots for 10 s of audio) is decoded again on its own, with
+    /// the session that grows. Timings per item: `features` and `encoder` as always; `decoding` the item's share of
+    /// each call it was in; `total` the time from its first chunk's arrival to its end (items overlap).
+    private func transcribeInLanes(_ items: [BatchItem], sets: [LaneSet],
+                                   completed: ((Int, Result<Transcription, any Error>) -> Void)?)
+        throws -> [Result<Transcription, any Error>]
+    {
+        // Two threads work ahead of the lanes: one loads the audio and computes each chunk's features, the other
+        // runs the encoder on them (on its own the encoder's thread spent a sixth of its time on features). The
+        // encoder takes the shortest window that holds a chunk, also where that is the decoder's Neural Engine: with
+        // lanes the encoder is the limit, and a window beside the decoder (the rule one chunk at a time follows) is
+        // often four times longer than the audio. Measured, quick sets, Nano 8-bit: AMI 149 -> 305 times real time,
+        // LibriSpeech clean 222 -> 415, Monsoon 383 -> 536.
+        let prepared = LaneFeed<PreparedChunk>(capacity: 4)
+        let feed = LaneFeed<LaneChunk>(capacity: 2 * sets.map(\.lanes).max()!)
+        let preparing = Ahead<Void>(on: featureQueue) { [self] in
+            var extractors: [Double: FeatureExtractor] = [:]
+            for (itemIndex, item) in items.enumerated() {
+                guard !prepared.isCancelled else { return }
+                do {
+                    let extractor = extractors[item.options.dither] ?? FeatureExtractor(dither: item.options.dither)
+                    extractors[item.options.dither] = extractor
+                    let loading = try loadItem(item, extractor: extractor)
+                    let job = loading.job
+                    for index in 0 ..< job.ranges.count {
+                        let start = ContinuousClock.now
+                        let features = try chunkFeatures(index, of: job)
+                        let chunk = PreparedChunk(job: job, itemIndex: itemIndex, index: index, range: job.ranges[index],
+                                                  features: features, loadingSeconds: index == 0 ? loading.seconds : 0,
+                                                  featureSeconds: start.duration(to: .now).seconds)
+                        guard prepared.put(.chunk(chunk)) else { return }
+                    }
+                } catch {
+                    guard prepared.put(.failed(itemIndex, error)) else { return }
+                }
+            }
+            _ = prepared.put(.end)
+        }
+        // Two encoder threads, one preferring the GPU's windows and one the Neural Engine's, so that both run at once
+        // (one thread left the GPU idle on short audio and the Neural Engine idle on long). Chunks may then reach
+        // the lanes out of order, which the lanes do not mind.
+        let encoderThreads = Countdown(2)
+        func encoderLoop(preferring units: ComputeUnits) {
+            defer {
+                if encoderThreads.countDown() == 0 { _ = feed.put(.end) }
+            }
+            while true {
+                switch prepared.take() {
+                case .end:
+                    prepared.unblock()  // the other encoder thread ends too
+                    return
+                case .failed(let itemIndex, let error):
+                    guard feed.put(.failed(itemIndex, error)) else { return }
+                case .chunk(let chunk):
+                    do {
+                        let start = ContinuousClock.now
+                        let copy = try backend.encodeCopy(chunk.features, preferring: units)
+                        let encoded = LaneChunk(job: chunk.job, itemIndex: chunk.itemIndex, index: chunk.index, range: chunk.range,
+                                                output: copy, encoderFrames: copy.shape[1].intValue,
+                                                loadingSeconds: chunk.loadingSeconds, featureSeconds: chunk.featureSeconds,
+                                                encoderSeconds: start.duration(to: .now).seconds)
+                        guard feed.put(.chunk(encoded)) else { return }
+                    } catch {
+                        guard feed.put(.failed(chunk.itemIndex, error)) else { return }
+                    }
+                }
+            }
+        }
+        let encodingOnGPU = Ahead<Void>(on: encoderQueue) { encoderLoop(preferring: .cpuAndGPU) }
+        let encodingOnNE = Ahead<Void>(on: secondEncoderQueue) { encoderLoop(preferring: .cpuAndNeuralEngine) }
+        defer {
+            prepared.cancel()
+            feed.cancel()
+            // An encoder thread may wait for a prepared chunk that will not come: give each the end.
+            prepared.unblock()
+            prepared.unblock()
+            preparing.wait()
+            encodingOnGPU.wait()
+            encodingOnNE.wait()
+        }
+
+        var results = [Result<Transcription, any Error>?](repeating: nil, count: items.count)
+        var emitted = 0
+        var done: [Int: [Int: ChunkTranscription]] = [:]
+        var started: [Int: ContinuousClock.Instant] = [:]
+        func emitReady() {
+            while emitted < items.count, let result = results[emitted] {
+                completed?(emitted, result)
+                emitted += 1
+            }
+        }
+        func fail(_ itemIndex: Int, _ error: any Error) {
+            guard results[itemIndex] == nil else { return }
+            results[itemIndex] = .failure(error)
+            done[itemIndex] = nil
+            emitReady()
+        }
+        /// Records a chunk's text; ends its item when it was the last one left.
+        func finish(_ work: LaneWork) {
+            let chunk = work.chunk, job = chunk.job
+            guard results[chunk.itemIndex] == nil else { return }
+            let clock = ContinuousClock.now
+            job.timings.decoding += work.seconds
+            job.timings.decoderSteps += work.steps
+            let endedWithEndOfText = !work.reachedLimit && !work.repetitionDetected
+            job.timings.generatedTokens += work.output.count + (endedWithEndOfText ? 1 : 0)
+            done[chunk.itemIndex, default: [:]][chunk.index] = ChunkTranscription(
+                sampleRange: chunk.range, text: tokenizer.decode(work.output), tokenIDs: work.output,
+                reachedTokenLimit: work.reachedLimit, repetitionDetected: work.repetitionDetected)
+            let options = job.item.options
+            let finished = done[chunk.itemIndex]!.count
+            options.progress?(TranscriptionProgress(chunkIndex: chunk.index, chunkCount: job.ranges.count,
+                                                    tokenCount: work.output.count,
+                                                    fractionCompleted: Double(finished) / Double(job.ranges.count)))
+            guard finished == job.ranges.count else { return }
+            job.chunks = (0 ..< job.ranges.count).map { done[chunk.itemIndex]![$0]! }
+            done[chunk.itemIndex] = nil
+            let text = ChunkJoining.join(job.chunks.map(\.text), language: options.language)
+            job.timings.detokenization += clock.duration(to: .now).seconds
+            job.timings.total = (started[chunk.itemIndex] ?? clock).duration(to: .now).seconds
+            results[chunk.itemIndex] = .success(Transcription(text: text, unprocessedText: text, chunks: job.chunks,
+                                                              language: options.language, mode: options.mode,
+                                                              timings: job.timings))
+            emitReady()
+        }
+        let decoding = GreedyDecoding(endOfText: configuration.tokens.eos, maximumSequenceLength: configuration.decoder.maxTokens,
+                                      maximumNewTokens: nil)
+        /// Takes the token a call gave a lane, as `GreedyDecoding.run` does. Returns true when the chunk is done.
+        func advance(_ work: inout LaneWork, _ token: Int) -> Bool {
+            if token == decoding.endOfText { return true }
+            work.output.append(token)
+            if let stop = work.repetitionStop, stop.endsInRepetition(work.output) {
+                work.repetitionDetected = true
+                return true
+            }
+            if work.chunk.job.prompt.count + work.output.count >= decoding.maximumSequenceLength
+                || work.output.count == work.maximumNewTokens {
+                work.reachedLimit = true
+                return true
+            }
+            work.next = token
+            return false
+        }
+        /// Decodes a chunk on its own (the session whose cache grows): a text that outgrew its lane's cache.
+        func decodeAlone(_ chunk: LaneChunk, limit: Int?, stop: RepetitionStop?) throws -> LaneWork {
+            let start = ContinuousClock.now
+            let decoder = try backend.startDecoder(encoderOutput: chunk.output, validEncoderFrames: chunk.encoderFrames)
+            let alone = GreedyDecoding(endOfText: decoding.endOfText, maximumSequenceLength: decoding.maximumSequenceLength,
+                                       maximumNewTokens: limit, repetitionStop: stop)
+            let result = try alone.run(decoder, prompt: chunk.job.prompt)
+            var work = LaneWork(chunk: chunk, maximumNewTokens: limit, repetitionStop: stop)
+            work.output = result.tokens
+            work.steps = result.steps
+            work.reachedLimit = result.reachedLimit
+            work.repetitionDetected = result.repetitionDetected
+            work.seconds = start.duration(to: .now).seconds
+            return work
+        }
+
+        var free = sets.map { Array((0 ..< $0.lanes).reversed()) }
+        var busy = sets.map { _ in [Int: LaneWork]() }
+        var pending: LaneChunk?
+        var ended = false
+        while true {
+            try Task.checkCancellation()
+            // Fill free lanes with what the encoder has ready (wait for it only when no lane is busy).
+            while !ended {
+                if pending == nil {
+                    let idle = busy.allSatisfy(\.isEmpty)
+                    guard let entry = idle ? feed.take() : feed.takeIfReady() else { break }
+                    switch entry {
+                    case .end:
+                        ended = true
+                        continue
+                    case .failed(let itemIndex, let error):
+                        fail(itemIndex, error)
+                        continue
+                    case .chunk(let chunk):
+                        guard results[chunk.itemIndex] == nil else { continue }
+                        let job = chunk.job
+                        if started[chunk.itemIndex] == nil { started[chunk.itemIndex] = .now }
+                        job.timings.audioLoading += chunk.loadingSeconds
+                        job.timings.features += chunk.featureSeconds
+                        job.timings.encoder += chunk.encoderSeconds
+                        pending = chunk
+                    }
+                }
+                guard let chunk = pending,
+                      let set = sets.firstIndex(where: { $0.crossFrames >= chunk.encoderFrames }),
+                      let lane = free[set].popLast() else { break }
+                pending = nil
+                let options = chunk.job.item.options
+                let budget = options.limitsTokensToAudioLength ? TranscriptionOptions.tokenBudget(sampleCount: chunk.range.count) : nil
+                var work = LaneWork(chunk: chunk, maximumNewTokens: [options.maximumTokensPerChunk, budget].compactMap { $0 }.min(),
+                                    repetitionStop: options.stopsRepetitionLoops ? RepetitionStop() : nil)
+                let start = ContinuousClock.now
+                do {
+                    let first = try sets[set].start(lane: lane, encoderOutput: chunk.output, validFrames: chunk.encoderFrames,
+                                                    prompt: chunk.job.prompt)
+                    work.steps = 1
+                    work.seconds = start.duration(to: .now).seconds
+                    if advance(&work, first) {
+                        free[set].append(lane)
+                        finish(work)
+                    } else {
+                        busy[set][lane] = work
+                    }
+                } catch {
+                    free[set].append(lane)
+                    fail(chunk.itemIndex, error)
+                }
+            }
+            guard let set = busy.indices.max(by: { busy[$0].count < busy[$1].count }), !busy[set].isEmpty else {
+                if ended && pending == nil { break } else { continue }
+            }
+            // A text that has filled its lane's cache is decoded again on its own.
+            for (lane, work) in busy[set] where work.position >= sets[set].slots {
+                busy[set][lane] = nil
+                free[set].append(lane)
+                do {
+                    finish(try decodeAlone(work.chunk, limit: work.maximumNewTokens, stop: work.repetitionStop))
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    fail(work.chunk.itemIndex, error)
+                }
+            }
+            let lanes = busy[set].keys.sorted()
+            guard !lanes.isEmpty else { continue }
+            let start = ContinuousClock.now
+            let next: [Int]
+            do {
+                next = try sets[set].step(lanes.map { (lane: $0, token: busy[set][$0]!.next, position: busy[set][$0]!.position) })
+            } catch {
+                for lane in lanes {
+                    fail(busy[set][lane]!.chunk.itemIndex, error)
+                    busy[set][lane] = nil
+                    free[set].append(lane)
+                }
+                continue
+            }
+            let share = start.duration(to: .now).seconds / Double(lanes.count)
+            for (lane, token) in zip(lanes, next) {
+                var work = busy[set][lane]!
+                work.steps += 1
+                work.seconds += share
+                if advance(&work, token) {
+                    busy[set][lane] = nil
+                    free[set].append(lane)
+                    finish(work)
+                } else {
+                    busy[set][lane] = work
+                }
+            }
+        }
+        return results.map { $0 ?? .failure(CancellationError()) }
+    }
+
     /// An item of a batch while it is worked on. `samples`, `ranges` and `prompt` are set once, before any chunk is
     /// handed on; the rest is touched by the decoding thread only.
     private final class Job {
@@ -327,6 +736,34 @@ package final class TranscriptionEngine {
         var loadingSeconds: TimeInterval = 0
         let featureSeconds: TimeInterval
         let encoderSeconds: TimeInterval
+    }
+
+    /// An item's samples, the checks on them and its chunking, with the seconds that took: the start of
+    /// `encodeFirstChunk`, for the lanes' pipeline.
+    private func loadItem(_ item: BatchItem, extractor: FeatureExtractor) throws -> (job: Job, seconds: TimeInterval) {
+        let start = ContinuousClock.now
+        let prompt = try folder.prompt(for: item.options)
+        let samples = try item.samples()
+        guard !samples.isEmpty else { throw TranscriptionError.emptyAudio(nil) }
+        let minimum = FeatureExtractor.minimumSampleCount
+        guard samples.count >= minimum else {
+            throw TranscriptionError.audioTooShort(sampleCount: samples.count, minimum: minimum)
+        }
+        guard samples.withUnsafeBufferPointer({ vDSP.sum($0).isFinite }) || samples.allSatisfy(\.isFinite) else {
+            throw TranscriptionError.invalidAudio(reason: "the samples contain NaN or infinite values")
+        }
+        let job = Job(item: item, prompt: prompt, samples: samples, ranges: chunker.chunks(of: samples), extractor: extractor)
+        return (job, start.duration(to: .now).seconds)
+    }
+
+    /// The features of chunk `index` of `job`, padded as `encodeChunk` pads them.
+    private func chunkFeatures(_ index: Int, of job: Job) throws -> LogMelFeatures {
+        var chunk = Array(job.samples[job.ranges[index]])
+        let paddedLength = Int(TranscriptionOptions.shortAudioPaddingDuration * Double(AudioFormat.sampleRate))
+        if job.item.options.padsShortAudio, chunk.count < paddedLength {
+            chunk += [Float](repeating: 0, count: paddedLength - chunk.count)
+        }
+        return try job.extractor.features(for: chunk)
     }
 
     /// The first stage for an item's first chunk: its samples, the checks on them, the chunking, and the chunk's
@@ -433,5 +870,22 @@ private final class Ahead<Value>: @unchecked Sendable {
     func get() throws -> Value {
         wait()
         return try result!.get()
+    }
+}
+
+/// A count that several threads take down, each learning what is left.
+private final class Countdown: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Int
+
+    init(_ value: Int) {
+        self.value = value
+    }
+
+    func countDown() -> Int {
+        lock.withLock {
+            value -= 1
+            return value
+        }
     }
 }

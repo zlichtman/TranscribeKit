@@ -24,7 +24,7 @@
     "nano-8bit": {
       "recommended": "iPhone, and Mac with Apple silicon when the download size matters: `nano-fp16` with its weights stored in 8 bits, half the size at the same word error rates. Recommended compute units on a Mac as `nano-fp16`; on an iPhone all three models on the Neural Engine",
       "parity": "Same tokens as the reference in 55 of 57 cases, as in 0.1.0; the differences are at near-ties. Word error rate 3.70% over 1,817 utterances (0.1.0: 3.71%)",
-      "speed": "200 times real time with a call per file and 249 in one batch call, against 130 for version 0.1.0 on the same files. On an iPhone 16 Pro Max (0.1.0), all on the Neural Engine: 69 times real time",
+      "speed": "200 times real time with a call per file, against 130 for version 0.1.0 on the same files. One batch call, which from version 0.3 decodes 16 chunks at once: 469 times real time over the same four sets and 555 over all eight quick sets (measured at background priority; 142 one chunk at a time). On an iPhone 16 Pro Max with 0.2.0, all on the Neural Engine: 70 times real time",
       "memory": "0.4 GB (0.07 GB with the low-memory setting, everything on the Neural Engine; on the iPhone 0.8 GB in 0.1.0)",
       "sources": [
         "docs/windows.md",
@@ -65,7 +65,7 @@
     "2b-8bit-ne": {
       "recommended": "iPhone with 8 GB of memory, and Mac with Apple silicon: `2b-8bit` with the layers of its encoder scaled so that the Neural Engine computes it correctly. On an iPhone all three models run on the Neural Engine. Recommended compute units on a Mac as `2b-fp16` (the GPU runs the encoder twice as fast as the Neural Engine)",
       "parity": "Same tokens as the reference in 54 of 57 cases on a Mac's recommended units and 53 of 57 with everything on the Neural Engine (0.1.0 on an iPhone 16 Pro Max: 54 of 57); the differences are at near-ties. Word error rate 2.78% over 1,817 utterances, also with everything on the Neural Engine",
-      "speed": "91 and 95 times real time with a call per file on Monsoon and Earnings-22 (0.1.0: 48 and 70), 131 and 139 in one batch call; with everything on the Neural Engine 80 and 81. On an iPhone 16 Pro Max (0.1.0), all on the Neural Engine: 27 times real time",
+      "speed": "91 and 95 times real time with a call per file on Monsoon and Earnings-22 (0.1.0: 48 and 70). A batch with lanes (0.3): about 120 times real time over four Open ASR sets at background priority, against 83 one chunk at a time; with everything on the Neural Engine 80 and 81. On an iPhone 16 Pro Max (0.1.0), all on the Neural Engine: 27 times real time",
       "memory": "2.2 to 2.4 GB with the encoder on the GPU; 0.25 GB with everything on a Mac's Neural Engine; on the iPhone 2.6 GB in 0.1.0",
       "sources": [
         "docs/windows.md",

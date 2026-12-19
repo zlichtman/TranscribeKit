@@ -213,6 +213,51 @@ decoder on the Neural Engine then work at the same time. Two models on the Neura
 take turns instead, so beside the decoder a chunk is encoded in the shortest window that is
 not on the decoder's compute units (on a Mac: a GPU window, also for short audio).
 
+## 6b. Lanes (version 0.3)
+
+A batch of two or more files, or one recording longer than 35 s, is decoded in lanes: the decoder function
+`lanes16_<S>` steps up to 16 chunks in one call, each chunk with its own token, position, cache and audio
+(`ctk.decoder.LaneStep`; every array lane first, so one lane's part is one block). A call's time is mostly the
+reading of the weights, which the lanes share. Neural Engine of an M5 Pro, Nano float16, ms per call:
+
+| Lanes | 128 frames, 128 slots | per token and lane | 438 frames, 512 slots | per token and lane |
+| --- | --- | --- | --- | --- |
+| 1 | 1.84 | 1.84 | 2.03 | 2.03 |
+| 4 | 1.79 | 0.45 | | |
+| 8 | 2.36 | 0.30 | 4.24 | 0.53 |
+| 16 | 3.34 | 0.21 | 6.99 | 0.44 |
+
+The lane function of the 438-frame size keeps 256 cache slots (5.75 ms a call against 7.08 with 512; 35 s of
+speech made at most 158 tokens in the quick sets). A text that outgrows its lane is decoded again on its own.
+
+The runtime (`TranscriptionEngine.transcribeInLanes`, `LaneSet`) loads the lane functions in the background after
+everything else. A thread loads audio and computes features, two encoder threads (one preferring the GPU's windows,
+one the Neural Engine's) encode each chunk in the shortest window that holds it, and each chunk takes a free lane
+of the smallest decoder size that holds it, where `prefill_<S>` starts it. One call then steps every busy lane of a
+size, and a lane whose text ends takes the next chunk at once. Results come back in order and per file.
+`Transcriber.Configuration.decodesInLanes` turns it off; models without lane functions (0.2) decode one chunk at a
+time, and the 0.2 library ignores the lane functions of a 0.3 model.
+
+Results, quick sets, `nano-8bit`, M5 Pro, the same build with and without lanes, run at background priority
+(`taskpolicy -b`, so the Mac stayed in use; normal priority is faster):
+
+| Set | one chunk at a time | lanes |
+| --- | --- | --- |
+| AMI | 84 | 305 |
+| Earnings-22 | 130 | 509 |
+| Monsoon | 158 | 519 |
+| VoxPopuli | 166 | 466 |
+| LibriSpeech clean / other | 127 / 117 | 488 / 417 |
+| FLEURS, 14 languages | 137 | 637 |
+| Silence and noise | 435 | 941 |
+| All 1,817 utterances | 142 | 555 |
+| The first four pooled | | 469 |
+
+Texts equal those of one chunk at a time in 1,814 of 1,817 (three near-ties between Neural Engine and GPU windows).
+Seven recordings of 42 s to 5 min, one at a time: 134 -> 221. `2b-8bit-ne` on the first four sets: 83 -> about
+120, texts equal in 516 of 517; the 2B encoder is the limit there. Every variant with lane functions passes the
+57-case check with the same tokens as in 0.2.
+
 ## 7. Results
 
 Speed, times real time, quick evaluation sets (1,817 utterances, 5.3 h), median of three

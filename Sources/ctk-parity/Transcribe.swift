@@ -40,6 +40,9 @@ struct Transcribe: AsyncParsableCommand {
     @Flag(help: "Start as soon as the model can transcribe and load the rest of it in the background, as an app does by default (the times of the first utterances then include that).")
     var progressive = false
 
+    @Flag(help: "With --batch: decode one chunk at a time even where the model has lane functions.")
+    var noLanes = false
+
     func validate() throws {
         guard ["verbatim", "clean"].contains(mode) else { throw ValidationError("--mode must be verbatim or clean") }
         guard ["given", "auto"].contains(language) else { throw ValidationError("--language must be given or auto") }
@@ -50,6 +53,7 @@ struct Transcribe: AsyncParsableCommand {
         let modelURL = URL(fileURLWithPath: modelDir)
         var configuration = units.configuration
         if progressive { configuration.loading = .progressive }
+        if noLanes { configuration.decodesInLanes = false }
         let transcriber = try await Transcriber(modelDirectory: modelURL, configuration: configuration)
         let info = transcriber.model
         let resolved = ModelComputeUnits(encoder: info.configuration.encoderComputeUnits,

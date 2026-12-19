@@ -9,7 +9,7 @@ the Swift package [TranscribeKit]({{PACKAGE_URL}}).
 
 | | |
 | --- | --- |
-| **200 times real time** on a Mac (M5 Pro) | `nano-8bit`, a call per file; 250 in one batch call |
+| **200 times real time** on a Mac (M5 Pro) | `nano-8bit`, a call per file; about 470 in one batch call, which decodes 16 chunks at once |
 | **69 times real time** on an iPhone 16 Pro Max | `nano-8bit`, all on the Neural Engine (measured with 0.1.0) |
 | **0.5 GB to 8.5 GB** | from 8-bit weights to full float32 |
 | **Checked against the original** at every stage | within 0.05 points of its word error rate on 1,817 utterances (see Accuracy) |
@@ -20,8 +20,8 @@ the Swift package [TranscribeKit]({{PACKAGE_URL}}).
 | --- | --- | --- | --- |
 | iPhone | `nano-8bit` | 465 MB | 69 times real time (iPhone 16 Pro Max, 0.1.0) |
 | iPhone, best accuracy (phones with 8 GB of memory) | `2b-8bit-ne` | 2.18 GB | 27 times real time (0.1.0) |
-| Mac | `nano-8bit` | 465 MB | 200 times real time, 250 in a batch (M5 Pro) |
-| Mac, best accuracy | `2b-8bit-ne` | 2.18 GB | 91 to 95 times real time, 131 to 139 in a batch |
+| Mac | `nano-8bit` | 465 MB | 200 times real time, about 470 in a batch (M5 Pro) |
+| Mac, best accuracy | `2b-8bit-ne` | 2.18 GB | 91 to 95 times real time, about 120 to 140 in a batch |
 | Output identical to the original model | `nano-fp32` or `2b-fp32` | 1.77 or 8.51 GB | 44 to 54, or 22 to 23 times real time |
 
 ## Try it
@@ -128,7 +128,7 @@ iPhone, see Limitations).
    ```swift
    platforms: [.macOS(.v15), .iOS(.v18)],   // or later; the build fails without this line
    dependencies: [
-       .package(url: "{{PACKAGE_URL}}", from: "0.2.0"),
+       .package(url: "{{PACKAGE_URL}}", from: "0.3.0"),
    ],
    targets: [
        .target(name: "YourApp", dependencies: [
@@ -217,6 +217,8 @@ the source model and revision, and the export options recorded in each model.
   `-fp16` and `-8bit` variants run a shorter recording in a window of about its own length
   (from 5 s up). In the `-fp32` variants, and on an iPhone for now, every window is the 35 s
   one, so latency there does not shrink with the speech.
+- **Lanes (version 0.3 of the Swift package):** the `-fp16` and `-8bit` folders also hold `lanes16_<S>`, which
+  decode 16 chunks in one call for batches and long audio. Version 0.2 of the package ignores them.
 - **The `-fp16` and `-8bit` folders need version 0.2 or later of the Swift package.** They
   are in a layout that version 0.1 does not read (it says so when it loads one).
 

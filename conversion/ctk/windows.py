@@ -73,6 +73,22 @@ CROSS_FRAMES = (128, 256, 438)
 CACHE_SLOTS = {128: 128, 256: 256, 438: common.MAX_DECODER_TOKENS}
 
 
+#: Lanes of the `lanes<B>_<S>` step functions: sequences stepped in one call (batches and long audio). One call for
+#: 16 lanes costs 1.8 times one lane's (Neural Engine, Nano, 128 frames), so from two busy lanes on it is the cheaper.
+LANES = 16
+
+#: Cache slots of `lanes<B>_<S>` by S where they differ from `CACHE_SLOTS`. A lane call reads every lane's cache, so
+#: a shorter one pays: for 438 frames, 5.75 ms a call with 256 slots against 7.08 with 512 (16 lanes, Neural
+#: Engine, Nano). 35 s of speech made at most 158 tokens in the quick sets; a text that outgrows its lane is decoded
+#: again on its own by the runtime, with the cache that grows.
+LANE_CACHE_SLOTS = {common.encoder_frames(common.MAX_FEATURE_FRAMES): 256}
+
+
+def lane_cache_slots(frames: int) -> int:
+    """Cache slots of `lanes<B>_<frames>`."""
+    return LANE_CACHE_SLOTS.get(frames, cache_slots(frames))
+
+
 def cache_slots(frames: int) -> int:
     """Cache slots of `step_<frames>`: `CACHE_SLOTS`, or the contract's 512 for a length it does not name."""
     return CACHE_SLOTS.get(frames, common.MAX_DECODER_TOKENS)
@@ -88,6 +104,10 @@ def prefill_function(frames: int) -> str:
 
 def step_function(frames: int) -> str:
     return f"step_{frames}"
+
+
+def lanes_function(frames: int, lanes: int = LANES) -> str:
+    return f"lanes{lanes}_{frames}"
 
 
 def part_path(folder: Path, model: str, function: str) -> Path:
@@ -134,6 +154,39 @@ def convert_prefill(reference, precision: str, frames: int, ne_rewrite: bool):
         ct.TensorType(name=name, dtype=dtype) for name in ("new_keys", "new_values", "cross_keys", "cross_values")]
     return export_decoder._convert(module, example, inputs, outputs, precision)
 
+
+def convert_lanes(reference, precision: str, frames: int, ne_rewrite: bool, lanes: int = LANES):
+    """`lanes<B>_<frames>`: the explicit step for `lanes` sequences (`ctk.decoder.LaneStep`), every array lane first."""
+    import coremltools as ct
+    import numpy as np
+    import torch
+
+    from ctk import decoder as dec
+    from ctk import export_decoder
+
+    dtype = export_decoder.PRECISIONS[precision][1]
+    module = dec.LaneStep(reference, lanes, ne_rewrite, lane_cache_slots(frames))
+    dims = module.dims
+    cache = (lanes, dims.num_layers, dims.num_kv_heads, dims.max_tokens, dims.head_dim)
+    cross = (lanes, dims.num_layers, dims.num_heads, frames, dims.head_dim)
+    example = (torch.zeros(lanes, 1, dtype=torch.int32), torch.full((lanes,), 3, dtype=torch.int32),
+               torch.zeros(cache), torch.zeros(cache), torch.zeros(cross), torch.zeros(cross), torch.ones(lanes, frames))
+    inputs = [
+        ct.TensorType(name="input_ids", shape=(lanes, 1), dtype=np.int32),
+        ct.TensorType(name="position", shape=(lanes,), dtype=np.int32),
+        ct.TensorType(name="self_keys", shape=cache, dtype=dtype),
+        ct.TensorType(name="self_values", shape=cache, dtype=dtype),
+        ct.TensorType(name="cross_keys", shape=cross, dtype=dtype),
+        ct.TensorType(name="cross_values", shape=cross, dtype=dtype),
+        ct.TensorType(name="encoder_mask", shape=(lanes, frames), dtype=np.float32),
+    ]
+    outputs = [ct.TensorType(name="logits", dtype=np.float32), ct.TensorType(name="new_keys", dtype=dtype),
+               ct.TensorType(name="new_values", dtype=dtype)]
+    return export_decoder._convert(module, example, inputs, outputs, precision)
+
+
+#: The functions of `TextDecoder.mlpackage` for each cross-attention length.
+DECODER_FUNCTIONS = (prefill_function, step_function, lanes_function)
 
 #: The two models of a format-2 variant.
 MODELS = ("AudioEncoder", "TextDecoder")
@@ -184,11 +237,16 @@ def build_parts(model: str, out: Path, windows: tuple[int, ...], cross_frames: t
             prefill = convert_prefill(reference, precision, frames, ne_rewrite)
             step = export_decoder.convert_text_decoder(reference, precision, "explicit", frames, ne_rewrite,
                                                        max_tokens=cache_slots(frames))
+            lanes = convert_lanes(reference, precision, frames, ne_rewrite)
         save(prefill, part_path(out, "TextDecoder", prefill_function(frames)), "Text decoder, start of a chunk",
              {"ne_rewrite": ne_rewrite, "kind": "prefill", "cross_frames": frames, "prompt_tokens": PROMPT_TOKENS})
         save(step, part_path(out, "TextDecoder", step_function(frames)), "Text decoder",
              {"ne_rewrite": ne_rewrite, "kind": "explicit", "cross_frames": frames, "cache_slots": cache_slots(frames)})
-        log(f"TextDecoder {prefill_function(frames)}, {step_function(frames)}: {time.perf_counter() - start:.0f} s")
+        save(lanes, part_path(out, "TextDecoder", lanes_function(frames)), "Text decoder, several sequences",
+             {"ne_rewrite": ne_rewrite, "kind": "lanes", "lanes": LANES, "cross_frames": frames,
+              "cache_slots": lane_cache_slots(frames)})
+        log(f"TextDecoder {prefill_function(frames)}, {step_function(frames)}, {lanes_function(frames)}: "
+            f"{time.perf_counter() - start:.0f} s")
 
     config = export_encoder.variant_config(model, precision, "prefill", processor, reference, snapshot, recipe)
     return format_2_config(config, windows, cross_frames)
@@ -203,6 +261,8 @@ def format_2_config(config: dict, windows: tuple[int, ...], cross_frames: tuple[
     config["decoder"]["prompt_tokens"] = PROMPT_TOKENS
     config["decoder"]["cross_frames"] = list(cross_frames)
     config["decoder"]["cache_slots"] = [cache_slots(frames) for frames in cross_frames]
+    config["decoder"]["lanes"] = LANES
+    config["decoder"]["lane_cache_slots"] = [lane_cache_slots(frames) for frames in cross_frames]
     if "runtime" in config:
         config["runtime"] = recipes.window_runtime(config["runtime"], windows, config["variant"], cross_frames)
     return config
@@ -236,7 +296,7 @@ def merge(folder: Path, windows: tuple[int, ...], cross_frames: tuple[int, ...],
         merged.license, merged.author = source.license, source.author
         merged.short_description = f"{description}; functions: {', '.join(functions)}"
         metadata = dict(source.user_defined_metadata)
-        for key in ("feature_frames", "cross_frames", "cache_slots", "kind"):
+        for key in ("feature_frames", "cross_frames", "cache_slots", "kind", "lanes"):
             metadata.pop(key, None)
         metadata["functions"] = ",".join(functions)
         merged.user_defined_metadata.update(metadata)
@@ -248,7 +308,7 @@ def merge(folder: Path, windows: tuple[int, ...], cross_frames: tuple[int, ...],
 
     encoder_title = "Audio encoder"
     write("AudioEncoder", [window_function(frames) for frames in windows], window_function(windows[-1]), encoder_title)
-    decoder_functions = [name(frames) for frames in cross_frames for name in (prefill_function, step_function)]
+    decoder_functions = [name(frames) for frames in cross_frames for name in DECODER_FUNCTIONS]
     write("TextDecoder", decoder_functions, step_function(cross_frames[-1]), "Text decoder")
 
 
@@ -275,7 +335,7 @@ def compress_variant(source: Path, out: Path, name: str, log=print, workers: int
     report = {"variant": name, "source_variant": source_config["variant"], "format_version": FORMAT_VERSION, "models": {}}
     jobs = [("AudioEncoder", window_function(frames), encoder_settings) for frames in windows]
     jobs += [("TextDecoder", function(frames), decoder_settings) for frames in cross_frames
-             for function in (prefill_function, step_function)]
+             for function in DECODER_FUNCTIONS]
     previous = out / compress.REPORT_NAME
     if set(only) != set(MODELS) and previous.exists():
         report["models"] = json.loads(previous.read_text(encoding="utf-8")).get("models", {})
