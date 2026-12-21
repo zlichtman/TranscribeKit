@@ -1,6 +1,6 @@
 {
   "_comment": "Measured facts per variant for the model card (python -m ctk.package). Every number must come from a report in docs/; the 'sources' list says which. Update this file whenever a variant is rebuilt and re-measured. A variant missing here gets 'not measured yet' in the card.",
-  "measured_on": "one Mac (Apple M5 Pro, 48 GB, macOS 27.2) on 2026-12-16 and 17, on the English sets of the Open ASR Leaderboard's quick tier (AMI, Earnings-22, Monsoon, VoxPopuli), in rounds in which version 0.1.0 and 0.2.0 ran the same files one right after the other while the Mac was in use. The float32 variants are unchanged from 0.1.0 and keep their 0.1.0 figures (28 clips, 2026-12-11 and 12). A variant is slower while another program is using the Neural Engine",
+  "measured_on": "one Mac (Apple M5 Pro, 48 GB, macOS 27.2) in December 2026, while the Mac was in use: on fixed subsets of four English Open ASR Leaderboard sets (AMI, Earnings-22, Monsoon, VoxPopuli) where a row does not say otherwise, and on 28 clips (488 s) for the 0.1.0 figures and the float32 variants, which are unchanged since. A variant is slower while another program is using the Neural Engine",
   "variants": {
     "nano-fp32": {
       "recommended": "Mac with Apple silicon, when the output must equal the reference. Recommended compute units: encoder and CrossKV on the GPU, decoder on the CPU",
@@ -12,20 +12,20 @@
       ]
     },
     "nano-fp16": {
-      "recommended": "Mac with Apple silicon: the Nano variant closest to the original among those that run on the Neural Engine. Recommended compute units: encoder on the GPU, CrossKV and decoder on the Neural Engine. On an iPhone it runs, but `nano-8bit` is the faster one there",
+      "recommended": "Mac with Apple silicon: the Nano variant closest to the original among those that run on the Neural Engine. Recommended compute units: decoder and the encoder's short windows on the Neural Engine, its long windows on the GPU. On an iPhone it runs, but `nano-8bit` is the faster one there",
       "parity": "Same tokens as the reference in 56 of 57 cases; the one difference is at a near-tie (reference top-two logit gap 0.00059). Word error rate 3.72% over 1,817 utterances; 99.1% of utterances give exactly the reference's tokens",
-      "speed": "Not measured in 0.2.0 (it has the same changes as `nano-8bit`). In 0.1.0: 108 to 115 times real time on 28 clips. On an iPhone 16 Pro Max (0.1.0), all on the Neural Engine: 41 times real time",
-      "memory": "0.3 to 0.4 GB (on the iPhone 1.2 GB, where the footprint includes the models on the Neural Engine)",
+      "speed": "Not measured since 0.1.0 (it has the same changes as `nano-8bit`). In 0.1.0: 108 to 115 times real time on 28 clips. On an iPhone 16 Pro Max (0.1.0), all on the Neural Engine: 41 times real time",
+      "memory": "0.3 to 0.4 GB in 0.1.0 (on the iPhone 1.2 GB, where the footprint includes the models on the Neural Engine)",
       "sources": [
         "docs/windows.md",
         "docs/benchmarks.md"
       ]
     },
     "nano-8bit": {
-      "recommended": "iPhone, and Mac with Apple silicon when the download size matters: `nano-fp16` with its weights stored in 8 bits, half the size at the same word error rates. Recommended compute units on a Mac as `nano-fp16`; on an iPhone all three models on the Neural Engine",
-      "parity": "Same tokens as the reference in 55 of 57 cases, as in 0.1.0; the differences are at near-ties. Word error rate 3.70% over 1,817 utterances (0.1.0: 3.71%)",
-      "speed": "200 times real time with a call per file, against 130 for version 0.1.0 on the same files. One batch call, which from version 0.3 decodes 16 chunks at once: 469 times real time over the same four sets and 555 over all eight quick sets (measured at background priority; 142 one chunk at a time). On an iPhone 16 Pro Max with 0.2.0, all on the Neural Engine: 70 times real time",
-      "memory": "0.4 GB (0.07 GB with the low-memory setting, everything on the Neural Engine; on the iPhone 0.8 GB in 0.1.0)",
+      "recommended": "iPhone, and Mac with Apple silicon when the download size matters: `nano-fp16` with its weights stored in 8 bits, half the size at the same word error rates. Recommended compute units on a Mac as `nano-fp16`; on an iPhone everything on the Neural Engine",
+      "parity": "Same tokens as the reference in 55 of 57 cases, as in 0.1.0; the differences are at near-ties. Word error rate 3.71% over 1,817 utterances in lanes (0.3) and one chunk at a time; 98.2% of utterances give exactly the reference's tokens",
+      "speed": "200 times real time with a call per file (0.2.0), against 130 for version 0.1.0 on the same files. One batch call, which from version 0.3 decodes up to 16 chunks at once, at background priority: 469 times real time over the same four sets (134 one chunk at a time) and 555 over all eight test sets (142). On an iPhone 16 Pro Max with 0.2.0, all on the Neural Engine: 70 times real time",
+      "memory": "0.4 GB (0.07 GB with the low-memory setting, everything on the Neural Engine), with 0.2.0; on the iPhone 0.9 GB",
       "sources": [
         "docs/windows.md",
         "docs/compression.md",
@@ -42,10 +42,10 @@
       ]
     },
     "2b-fp16": {
-      "recommended": "Mac with Apple silicon. Recommended compute units: encoder on the GPU, CrossKV and decoder on the Neural Engine. Not for iPhone: the 3.7 GB encoder does not run on the Neural Engine",
+      "recommended": "Mac with Apple silicon. Recommended compute units: encoder on the GPU, decoder on the Neural Engine. Not for iPhone: the 3.7 GB encoder does not run on the Neural Engine",
       "parity": "Same tokens as the reference in 56 of 57 cases, differing at a near-tie",
-      "speed": "Not measured in 0.2.0 (it has the same changes as `2b-8bit`). In 0.1.0: 56 to 57 times real time on 28 clips",
-      "memory": "2.2 to 2.4 GB",
+      "speed": "Not measured since 0.1.0 (it has the same changes as `2b-8bit`). In 0.1.0: 56 to 57 times real time on 28 clips",
+      "memory": "2.2 to 2.3 GB in 0.1.0",
       "sources": [
         "docs/windows.md",
         "docs/benchmarks.md"
@@ -54,7 +54,7 @@
     "2b-8bit": {
       "recommended": "Mac with Apple silicon: `2b-fp16` with its weights stored in 8 bits, half the size at the same word error rates. Recommended compute units as `2b-fp16`. Not for iPhone: the Neural Engine takes its encoder but computes it wrongly, so its `runtime.ios` names the CPU for the encoder, which runs at 1.6 times real time on an iPhone 16 Pro Max. For a phone, and for the Neural Engine of a Mac, use `2b-8bit-ne`",
       "parity": "Same tokens as the reference in 54 of 57 cases; the differences are at near-ties. Word error rate 2.78% over 1,817 utterances; 99.1% of utterances give exactly the reference's tokens",
-      "speed": "83 times real time with a call per file and 126 in one batch call, against 52 for version 0.1.0 on the same files; 1.4 to 1.6 ms per decoder step (0.1.0: 1.9)",
+      "speed": "With 0.2.0: 83 times real time with a call per file and 126 in one batch call, against 52 for version 0.1.0 on the same files; 1.4 to 1.6 ms per decoder step (0.1.0: 1.9)",
       "memory": "2.2 to 2.4 GB",
       "sources": [
         "docs/windows.md",
@@ -63,9 +63,9 @@
       ]
     },
     "2b-8bit-ne": {
-      "recommended": "iPhone with 8 GB of memory, and Mac with Apple silicon: `2b-8bit` with the layers of its encoder scaled so that the Neural Engine computes it correctly. On an iPhone all three models run on the Neural Engine. Recommended compute units on a Mac as `2b-fp16` (the GPU runs the encoder twice as fast as the Neural Engine)",
+      "recommended": "iPhone with 8 GB of memory, and Mac with Apple silicon: `2b-8bit` with the layers of its encoder scaled so that the Neural Engine computes it correctly. On an iPhone everything runs on the Neural Engine. Recommended compute units on a Mac as `nano-fp16` (the GPU runs the encoder twice as fast as the Neural Engine)",
       "parity": "Same tokens as the reference in 54 of 57 cases on a Mac's recommended units and 53 of 57 with everything on the Neural Engine (0.1.0 on an iPhone 16 Pro Max: 54 of 57); the differences are at near-ties. Word error rate 2.78% over 1,817 utterances, also with everything on the Neural Engine",
-      "speed": "91 and 95 times real time with a call per file on Monsoon and Earnings-22 (0.1.0: 48 and 70). A batch with lanes (0.3): about 120 times real time over four Open ASR sets at background priority, against 83 one chunk at a time; with everything on the Neural Engine 80 and 81. On an iPhone 16 Pro Max (0.1.0), all on the Neural Engine: 27 times real time",
+      "speed": "91 and 95 times real time with a call per file on Monsoon and Earnings-22 with 0.2.0 (0.1.0: 48 and 70), and 80 and 81 with everything on the Neural Engine. A batch in lanes (0.3), at background priority: 116 to 125 times real time over the four sets in three runs, against 83 one chunk at a time. On an iPhone 16 Pro Max (0.1.0), all on the Neural Engine: 27 times real time",
       "memory": "2.2 to 2.4 GB with the encoder on the GPU; 0.25 GB with everything on a Mac's Neural Engine; on the iPhone 2.6 GB in 0.1.0",
       "sources": [
         "docs/windows.md",

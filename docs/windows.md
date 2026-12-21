@@ -227,8 +227,8 @@ reading of the weights, which the lanes share. Neural Engine of an M5 Pro, Nano 
 | 8 | 2.36 | 0.30 | 4.24 | 0.53 |
 | 16 | 3.34 | 0.21 | 6.99 | 0.44 |
 
-The lane function of the 438-frame size keeps 256 cache slots (5.75 ms a call against 7.08 with 512; 35 s of
-speech made at most 158 tokens in the quick sets). A text that outgrows its lane is decoded again on its own.
+The lane function of the 438-frame size keeps 256 cache slots (5.75 ms a call against 7.08 with 512; the
+35 s chunks of seven recordings joined from LibriSpeech clips made at most 158 tokens). A text that outgrows its lane is decoded again on its own.
 
 The runtime (`TranscriptionEngine.transcribeInLanes`, `LaneSet`) loads the lane functions in the background after
 everything else. A thread loads audio and computes features, two encoder threads (one preferring the GPU's windows,
@@ -236,10 +236,12 @@ one the Neural Engine's) encode each chunk in the shortest window that holds it,
 of the smallest decoder size that holds it, where `prefill_<S>` starts it. One call then steps every busy lane of a
 size, and a lane whose text ends takes the next chunk at once. Results come back in order and per file.
 `Transcriber.Configuration.decodesInLanes` turns it off; models without lane functions (0.2) decode one chunk at a
-time, and the 0.2 library ignores the lane functions of a 0.3 model.
+time, and the 0.2 library ignores the lane functions of a 0.3 model (checked: version 0.2.0 transcribes a
+recording with the 0.3 `nano-8bit`).
 
-Results, quick sets, `nano-8bit`, M5 Pro, the same build with and without lanes, run at background priority
-(`taskpolicy -b`, so the Mac stayed in use; normal priority is faster):
+Results, times real time, quick sets, `nano-8bit`, M5 Pro, one run each at background priority (`taskpolicy -b`,
+so the Mac stayed in use). The first column was run a day earlier with a development build whose path for one chunk
+at a time is the released one, so read the gain as approximate:
 
 | Set | one chunk at a time | lanes |
 | --- | --- | --- |
@@ -251,12 +253,21 @@ Results, quick sets, `nano-8bit`, M5 Pro, the same build with and without lanes,
 | FLEURS, 14 languages | 137 | 637 |
 | Silence and noise | 435 | 941 |
 | All 1,817 utterances | 142 | 555 |
-| The first four pooled | | 469 |
+| The first four pooled | 134 | 469 |
 
-Texts equal those of one chunk at a time in 1,814 of 1,817 (three near-ties between Neural Engine and GPU windows).
-Seven recordings of 42 s to 5 min, one at a time: 134 -> 221. `2b-8bit-ne` on the first four sets: 83 -> about
-120, texts equal in 516 of 517; the 2B encoder is the limit there. Every variant with lane functions passes the
-57-case check with the same tokens as in 0.2.
+One run of the lanes at normal priority gave 576 over the first four sets and 642 over all eight; one chunk at a
+time was not run again at normal priority.
+
+Accuracy in lanes, `nano-8bit`: word error rate 3.71% over the quick sets, as one chunk at a time; AMI 8.34, Earnings-22
+4.98, Monsoon 3.21, VoxPopuli 1.85, LibriSpeech clean 1.09 and other 2.55, FLEURS 4.23 (mean of 14), words on 1 of 100
+clips without speech. 1,785 of 1,817 utterances get exactly the original's tokens (1,786 one chunk at a time); two
+differ where the repetition guard acts, the others at tokens whose two best candidates the original separates by at
+most 0.14 logits. The texts equal those of one chunk at a time in 1,814 of 1,817.
+
+Seven recordings of 42 s to 5 min, one at a time: 134 -> 221 (measured with one encoder thread). `2b-8bit-ne` on the
+first four sets: 83 one chunk at a time, 125 and 118 in lanes with one encoder thread, 116 with the two of the
+release; the 2B encoder is the limit there. Every variant with lane functions passes the 57-case check with the
+original's tokens in as many cases as in 0.2 (that check decodes one chunk at a time).
 
 ## 7. Results
 

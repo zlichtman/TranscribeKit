@@ -6,7 +6,7 @@ device. An unofficial port.
 
 | | |
 | --- | --- |
-| **200 times real time** on a Mac (M5 Pro) | A minute of speech in 0.3 s; 470 to 555 times real time for a batch of files, which decodes 16 chunks at once. On an iPhone 16 Pro Max: 70. |
+| **200 times real time** on a Mac (M5 Pro) | A minute of speech in 0.3 s; about 470 times real time for a batch of files, which decodes up to 16 chunks at once. On an iPhone 16 Pro Max: 70. |
 | **0.5 GB** to download | The smallest model. 14 languages. |
 | **1.1% word error rate** on LibriSpeech test-clean | The same as the original model on the same audio. |
 
@@ -15,7 +15,7 @@ device. An unofficial port.
 **[Run the demo on your iPhone or Mac](Examples/TranscribeDemo/)** to try live dictation
 or transcribe an audio file. [Download the repository](https://github.com/zlichtman/TranscribeKit/archive/refs/heads/main.zip),
 unzip it on your Mac and open `Examples/TranscribeDemo/TranscribeDemo.xcodeproj` in Xcode.
-Start with Nano 8-bit (465 MB) or download both Nano models to switch between them offline.
+Start with Nano 8-bit (473 MB) or download both Nano models to switch between them offline.
 
 ### Add TranscribeKit to your app
 
@@ -37,13 +37,14 @@ iOS 18 or later, macOS 15 or later on Apple silicon, Swift 6. More under [Use](#
 
 | You are building for | Take | Download | Speed |
 | --- | --- | --- | --- |
-| iPhone | `nano-8bit` | 0.5 GB | 69 times real time (iPhone 16 Pro Max) |
+| iPhone | `nano-8bit` | 0.5 GB | 70 times real time (iPhone 16 Pro Max) |
 | iPhone, best accuracy (phones with 8 GB of memory) | `2b-8bit-ne` | 2.2 GB | 27 times real time |
 | Mac | `nano-8bit` | 0.5 GB | 200 times real time, about 470 in a batch (M5 Pro) |
-| Mac, best accuracy | `2b-8bit-ne` | 2.2 GB | 91 to 95 times real time, about 120 to 140 in a batch |
+| Mac, best accuracy | `2b-8bit-ne` | 2.2 GB | 91 to 95 times real time, about 120 in a batch |
 | Output identical to the original model | `nano-fp32` or `2b-fp32` | 1.8 or 8.5 GB | 44 to 54, or 22 to 23 times real time |
 
-iPhone figures: `nano-8bit` measured with 0.2.0 (70 times real time, against 69 for 0.1.0); `2b-8bit-ne` with 0.1.0.
+iPhone figures: `nano-8bit` measured with 0.2.0 (69 for 0.1.0), `2b-8bit-ne` with 0.1.0. Mac figures per file are
+from 0.2.0, batch figures from 0.3.0 at background priority.
 
 All seven models, with accuracy and memory, are under [Models](#models).
 
@@ -89,10 +90,10 @@ and the library downloads the variant you name from there the first time it is n
 
 | Variant | Size | Same tokens as the PyTorch original | Speed, a call per file | Speed, 0.1.0 | App memory |
 | --- | --- | --- | --- | --- | --- |
-| `nano-fp16` | 0.9 GB | 56 of 57 test cases | not measured yet | 108 to 115 | 0.3 to 0.4 GB |
+| `nano-fp16` | 0.9 GB | 56 of 57 test cases | not measured yet | 108 to 115 | 0.3 to 0.4 GB (0.1.0) |
 | `nano-8bit` | 0.5 GB | 55 of 57 | 200 times real time | 130 | 0.4 GB |
 | `nano-fp32` | 1.8 GB | 57 of 57 | unchanged | 44 to 54 | 0.5 to 0.6 GB |
-| `2b-fp16` | 4.3 GB | 56 of 57 | not measured yet | 56 to 57 | 2.2 to 2.4 GB |
+| `2b-fp16` | 4.3 GB | 56 of 57 | not measured yet | 56 to 57 | 2.2 to 2.3 GB (0.1.0) |
 | `2b-8bit` | 2.2 GB | 54 of 57 | 83 times real time | 52 | 2.2 to 2.4 GB |
 | `2b-8bit-ne` | 2.2 GB | 54 of 57 | 91 to 95 times real time | 48 to 70 | 2.2 to 2.4 GB |
 | `2b-fp32` | 8.5 GB | 57 of 57 | unchanged | 22 to 23 | 0.6 to 0.7 GB |
@@ -104,15 +105,15 @@ and the library downloads the variant you name from there the first time it is n
   tokens are almost equally likely (a full stop against a comma), so float16 rounding picks
   the other one. The differences of the other variants are at near-ties as well (the
   original's two best tokens within 0.06 logits).
-- Speed in version 0.2.0 was measured on one Mac (Apple M5 Pro, macOS 27.2) on the English
-  sets of the Open ASR Leaderboard's quick tier (AMI, Earnings-22, Monsoon, VoxPopuli), in
+- Speed in version 0.2.0 was measured on one Mac (Apple M5 Pro, macOS 27.2) on fixed
+  subsets of four English sets of the Open ASR Leaderboard (AMI, Earnings-22, Monsoon, VoxPopuli), in
   three rounds in which 0.1.0 and 0.2.0 ran the same files one right after the other. For
   `nano-8bit` and `2b-8bit` the 0.1.0 column comes from those rounds; for `2b-8bit-ne` it
   gives the two sets measured (Monsoon and Earnings-22). The other 0.1.0 figures were taken
   on the 28 clips that ship with the original models. One batch call
   (`transcribe(contentsOf: [URL])`) is faster still, and from version 0.3 decodes up to 16 chunks in one
-  call ("lanes"): 469 times real time for `nano-8bit` over the same four sets and 555 over all eight quick sets,
-  measured at background priority against 142 one chunk at a time ([docs/windows.md](docs/windows.md), "Lanes").
+  call ("lanes"): for `nano-8bit`, 469 times real time over the same four sets (134 one chunk at a time) and 555 over all
+  eight test sets (142), all measured at background priority ([docs/windows.md](docs/windows.md), "Lanes").
   In 0.2 the batch call reached about 250 times real time for
   `nano-8bit`, 126 for `2b-8bit`, 131 to 139 for `2b-8bit-ne`
   ([docs/windows.md](docs/windows.md), "Results").
@@ -121,7 +122,7 @@ and the library downloads the variant you name from there the first time it is n
   Word error rates are unchanged: 3.70% against 3.71% for `nano-8bit`, 2.78% for the 2B
   8-bit variants, on 1,817 utterances ([docs/windows.md](docs/windows.md)).
 - `nano-fp16` and `2b-fp16` have the same changes and pass the same 57-case check, but their
-  speed in 0.2.0 has not been measured. `nano-fp32` and `2b-fp32` are unchanged from 0.1.0.
+  speed has not been measured since 0.1.0. `nano-fp32` and `2b-fp32` are unchanged from 0.1.0.
 - A variant is slower while another program is using the Neural Engine: up to two thirds
   longer for the parts that run there. The first figures published here, 84 times real time
   for `nano-fp16` and 42 to 44 for `2b-fp16`, were taken at such a moment
@@ -142,9 +143,8 @@ and the library downloads the variant you name from there the first time it is n
   the 2B encoder shows the same ([docs/benchmarks.md](docs/benchmarks.md)).
 - On an iPhone 16 Pro Max, with everything on the Neural Engine, version 0.1.0 ran
   `nano-8bit` at 69 times real time, `nano-fp16` at 41 and `2b-8bit-ne` at 27 (see Limits).
-  Version 0.2.0 on a phone loads only the full-length window and gets the decoder changes;
-  it has not been measured there yet. Not measured either: other Macs, other iPhones, any
-  iPad.
+  Version 0.2.0 ran `nano-8bit` there at 70. Not measured: the other variants since 0.1.0,
+  lanes on a phone, other Macs, other iPhones, any iPad.
 
 Every number, with the method and the faster settings that trade a little exactness for
 speed, is in [docs/benchmarks.md](docs/benchmarks.md).
@@ -157,11 +157,11 @@ subsets of public test sets: 1,817 utterances, 5.3 hours of audio.
 | Variant | LibriSpeech clean | LibriSpeech other | AMI, Earnings-22, Monsoon, VoxPopuli (mean) | FLEURS, 14 languages | No-voice clips with words (HushBench) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `nano-fp32` | 1.09 | 2.55 | 4.62 | 4.25 | 1 of 100 |
-| `nano-fp16` | 1.09 | 2.55 | 4.61 | 4.26 | 1 of 100 |
+| `nano-fp16` | 1.09 | 2.55 | 4.61 | 4.23 | 1 of 100 |
 | `nano-8bit` | 1.09 | 2.55 | 4.60 | 4.23 | 1 of 100 |
 | `2b-fp32` | 0.99 | 2.13 | 3.63 | 2.96 | 0 of 100 |
 | `2b-fp16` | 0.99 | 2.13 | 3.62 | 2.96 | 0 of 100 |
-| `2b-8bit` | 1.03 | 2.13 | 3.62 | 2.96 | 0 of 100 |
+| `2b-8bit` | 1.03 | 2.13 | 3.62 | 2.95 | 0 of 100 |
 | `2b-8bit-ne` | 1.03 | 2.13 | 3.62 | 2.95 | 0 of 100 |
 
 - Every variant is within 0.05 points of the original PyTorch model on the same audio. The
@@ -169,11 +169,15 @@ subsets of public test sets: 1,817 utterances, 5.3 hours of audio.
   loop on one AMI utterance (16.87% on that set), and the runtime's repetition guard stops
   it (8.34%). With the guard off, the port reproduces the loop.
 - Same tokens as the original, utterance by utterance: `2b-fp32` 1,817 of 1,817,
-  `nano-fp32` 1,815 (the other two are where a guard acts), `2b-fp16` 1,813, `nano-fp16`
-  1,806. Every float16 difference is at a step where the original's two best tokens are
-  nearly tied, and the port then writes the original's second choice. The 8-bit variants
-  change more near-ties (`2b-8bit-ne` 1,800, `2b-8bit` 1,799, `nano-8bit` 1,789), and no test
-  set comes out worse than with the float16 variant of the same model.
+  `nano-fp32` 1,815 (the other two are where a guard acts), `2b-fp16` 1,813, `2b-8bit` 1,801,
+  `nano-fp16` 1,800, `2b-8bit-ne` 1,798, `nano-8bit` 1,785. Apart from the guards, every
+  difference is at a step where the original's two best tokens are nearly tied (within 0.14
+  logits). The largest rise in error rate over the original is 0.04 points, for the 8-bit 2B
+  variants on LibriSpeech clean.
+- Which build was scored: `nano-8bit` with version 0.3 in lanes (one chunk at a time gives
+  1,786 and the same rates but for 0.06 points on AMI); `nano-fp16`, `2b-8bit` and
+  `2b-8bit-ne` with version 0.2; the `-fp32` variants and `2b-fp16` with version 0.1, since
+  when `2b-fp16` has been rebuilt and passed the 57-case check only.
 - Conditions: verbatim mode, language given, each variant's recommended compute units,
   scored as the Open ASR Leaderboard scores (its normalizers and alignment), on an M5 Pro
   Mac in December 2026.
@@ -291,8 +295,8 @@ The design, what is verified and what is not: [docs/model-download.md](docs/mode
   next is read and run through the audio encoder on another thread. A file that fails (a
   missing file, unreadable audio) does not stop the others. From version 0.3 such a batch,
   and one recording longer than 35 s, is decoded in lanes: one decoder call advances up to
-  16 chunks at once, about as fast as one call for a single chunk (469 against 142 times
-  real time for `nano-8bit`; texts the same but for near-ties). The lane functions load in
+  16 chunks at once, in two to three times the time of a call for one chunk (over all test
+  sets, 555 against 142 times real time for `nano-8bit`; 3 of 1,817 texts differ). The lane functions load in
   the background after everything else; `Configuration.decodesInLanes = false` turns them off.
 - **Ready at once.** A model is usable as soon as the part of it that runs any audio is
   loaded; the parts that make short audio faster are loaded in the background and used as
@@ -410,8 +414,8 @@ settings are in [docs/encoder-export.md](docs/encoder-export.md).
 - **The accuracy test uses subsets** of the public test sets (1,817 utterances). It shows
   that the conversions match the original; for accuracy on the full sets, see the figures
   Cohere publishes on the original models' cards.
-- Each 35 s window is processed as a whole, so the time for a short clip is the time for a
-  full window.
+- On an iPhone, and with the `-fp32` variants, every chunk is encoded in a full 35 s window,
+  so the encoder takes as long for a short clip as for a long one.
 
 ## License
 

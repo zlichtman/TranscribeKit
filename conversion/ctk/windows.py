@@ -79,7 +79,7 @@ LANES = 16
 
 #: Cache slots of `lanes<B>_<S>` by S where they differ from `CACHE_SLOTS`. A lane call reads every lane's cache, so
 #: a shorter one pays: for 438 frames, 5.75 ms a call with 256 slots against 7.08 with 512 (16 lanes, Neural
-#: Engine, Nano). 35 s of speech made at most 158 tokens in the quick sets; a text that outgrows its lane is decoded
+#: Engine, Nano). The 35 s chunks of seven joined LibriSpeech recordings made at most 158 tokens; a text that outgrows its lane is decoded
 #: again on its own by the runtime, with the cache that grows.
 LANE_CACHE_SLOTS = {common.encoder_frames(common.MAX_FEATURE_FRAMES): 256}
 

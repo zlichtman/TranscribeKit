@@ -31,8 +31,8 @@ public actor Transcriber {
         /// What loading waits for (see `Loading`).
         public var loading: Loading
         /// Whether a batch (`transcribe(_:)` with several requests) decodes several chunks at once, for a model
-        /// with lane functions (published from version 0.3 on): one decoder call then steps up to 16 chunks, about
-        /// as fast as one call for a single chunk. On by default; off decodes one chunk at a time. The lane
+        /// with lane functions (published from version 0.3 on): one decoder call then steps up to 16 chunks, in
+        /// two to three times the time of a call for one chunk. On by default; off decodes one chunk at a time. The lane
         /// functions load in the background after everything else; a batch before that runs one chunk at a time.
         public var decodesInLanes = true
 

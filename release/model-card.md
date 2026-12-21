@@ -9,8 +9,8 @@ the Swift package [TranscribeKit]({{PACKAGE_URL}}).
 
 | | |
 | --- | --- |
-| **200 times real time** on a Mac (M5 Pro) | `nano-8bit`, a call per file; about 470 in one batch call, which decodes 16 chunks at once |
-| **69 times real time** on an iPhone 16 Pro Max | `nano-8bit`, all on the Neural Engine (measured with 0.1.0) |
+| **200 times real time** on a Mac (M5 Pro) | `nano-8bit`, a call per file; about 470 in one batch call, which decodes up to 16 chunks at once |
+| **70 times real time** on an iPhone 16 Pro Max | `nano-8bit`, all on the Neural Engine (measured with 0.2.0) |
 | **0.5 GB to 8.5 GB** | from 8-bit weights to full float32 |
 | **Checked against the original** at every stage | within 0.05 points of its word error rate on 1,817 utterances (see Accuracy) |
 
@@ -18,10 +18,10 @@ the Swift package [TranscribeKit]({{PACKAGE_URL}}).
 
 | You are building for | Folder | Size | Speed |
 | --- | --- | --- | --- |
-| iPhone | `nano-8bit` | 465 MB | 69 times real time (iPhone 16 Pro Max, 0.1.0) |
-| iPhone, best accuracy (phones with 8 GB of memory) | `2b-8bit-ne` | 2.18 GB | 27 times real time (0.1.0) |
-| Mac | `nano-8bit` | 465 MB | 200 times real time, about 470 in a batch (M5 Pro) |
-| Mac, best accuracy | `2b-8bit-ne` | 2.18 GB | 91 to 95 times real time, about 120 to 140 in a batch |
+| iPhone | `nano-8bit` | 473 MB | 70 times real time (iPhone 16 Pro Max, 0.2.0) |
+| iPhone, best accuracy (phones with 8 GB of memory) | `2b-8bit-ne` | 2.20 GB | 27 times real time (0.1.0) |
+| Mac | `nano-8bit` | 473 MB | 200 times real time, about 470 in a batch (M5 Pro) |
+| Mac, best accuracy | `2b-8bit-ne` | 2.20 GB | 91 to 95 times real time, about 120 in a batch |
 | Output identical to the original model | `nano-fp32` or `2b-fp32` | 1.77 or 8.51 GB | 44 to 54, or 22 to 23 times real time |
 
 ## Try it
@@ -72,9 +72,8 @@ What the columns mean:
   sequence is identical, not merely a similar text. A "near-tie" is a step where the
   reference's two most likely tokens are almost equally likely, so that float16 rounding can
   pick the other one.
-- **Speed**: transcription through the public API of 28 clips (488 s of audio) after a
-  warm-up, fastest of three passes, measured on {{MEASURED_ON}}. "Times real time" is audio
-  duration divided by processing time. Loading is not included.
+- **Speed**: transcription through the public API, measured on {{MEASURED_ON}}. "Times real
+  time" is audio duration divided by processing time. Loading is not included.
 - **Peak memory**: the process's peak physical footprint while transcribing. It is not the
   RAM a variant needs: the weights are memory-mapped files, which the footprint does not
   count, so plan for about the variant's size on top. `2b-fp16`, `2b-8bit` and `2b-8bit-ne`
@@ -82,7 +81,7 @@ What the columns mean:
   encoder computed in float16 on the GPU.
 
 Not measured yet: Macs other than the one above, iPhones other than the one under
-Limitations, any iPad, and audio much longer than 84 s.
+Limitations, any iPad, lanes on an iPhone, and single recordings longer than about 5 minutes.
 
 ## Accuracy against the original models
 
@@ -91,8 +90,8 @@ Limitations, any iPad, and audio much longer than 84 s.
 | LibriSpeech test-clean (250) | 1.09 | 1.09 | 1.09 | 1.09 | 0.99 | 0.99 | 0.99 | 1.03 | 1.03 |
 | LibriSpeech test-other (250) | 2.55 | 2.55 | 2.55 | 2.55 | 2.13 | 2.13 | 2.13 | 2.13 | 2.13 |
 | AMI, Earnings-22, Monsoon, VoxPopuli (mean) | 6.75* | 4.62 | 4.61 | 4.60 | 3.63 | 3.63 | 3.62 | 3.62 | 3.62 |
-| FLEURS, 14 languages (50 each) | 4.25 | 4.25 | 4.26 | 4.23 | 2.96 | 2.96 | 2.96 | 2.96 | 2.95 |
-| Same tokens as the original | | 1,815 of 1,817 | 1,806 of 1,817 | 1,789 of 1,817 | | 1,817 of 1,817 | 1,813 of 1,817 | 1,799 of 1,817 | 1,800 of 1,817 |
+| FLEURS, 14 languages (50 each) | 4.25 | 4.25 | 4.23 | 4.23 | 2.96 | 2.96 | 2.96 | 2.95 | 2.95 |
+| Same tokens as the original | | 1,815 of 1,817 | 1,800 of 1,817 | 1,785 of 1,817 | | 1,817 of 1,817 | 1,813 of 1,817 | 1,801 of 1,817 | 1,798 of 1,817 |
 
 Word error rate in percent (character error rate for Chinese, Japanese and Korean) on fixed
 subsets of public test sets, 1,817 utterances and 5.3 hours in all; verbatim mode, language
@@ -100,13 +99,14 @@ given, recommended compute units; scored as the Open ASR Leaderboard scores (its
 and alignment). The subsets are small, so the intervals are wide; for accuracy on the full
 sets, see the original models' cards.
 
-Every token difference of an `-fp16` variant is at a step where the original model's two best
-tokens are within 0.013 logits of each other, and the variant then writes the original's
-second choice. The `-8bit` variants differ on more utterances, at steps where the original's
-two best tokens are within 0.14 logits (`nano-8bit`) and 0.06 logits (`2b-8bit`,
-`2b-8bit-ne`) of each other, and no test set comes out worse than with the `-fp16` variant
-of the same model. `2b-8bit-ne` has the same error rates with all three models on the Neural
-Engine (1,798 of 1,817 utterances with the original's tokens).
+Apart from the guard named below, every token difference is at a step where the original
+model's two best tokens are nearly tied: within 0.14 logits for `nano-8bit` and 0.1 for the
+others. The largest rise in error rate over the original is 0.04 points, for the 8-bit 2B
+variants on LibriSpeech test-clean. `2b-8bit-ne` has the same error rates with everything on
+the Neural Engine (1,797 of 1,817 utterances with the original's tokens). Scored with version
+0.3 in lanes: `nano-8bit`; with version 0.2: `nano-fp16`, `2b-8bit`, `2b-8bit-ne`; with version
+0.1: the `-fp32` variants and `2b-fp16`, which has since been rebuilt and passed the 57-case
+check only.
 \*The original Nano model falls into a repetition loop on one AMI utterance.
 The Core ML variants stop it with the runtime's repetition guard, which is the two
 differences of `nano-fp32`; with the guard off they reproduce the original exactly.
@@ -196,8 +196,8 @@ the source model and revision, and the export options recorded in each model.
   and 8-bit weights do so more often. Use an `-fp32` variant when exact agreement matters.
 - **Measured on one Mac only** (see Variants). No other Mac has been measured.
 - **On an iPhone, use `nano-8bit` on the Neural Engine.** Measured on one device, an
-  iPhone 16 Pro Max with iOS 27.3: `nano-8bit` runs at 69 times real time in 0.8 GB of app
-  memory and `nano-fp16` at 41 in 1.2 GB, each with the reference's tokens in 56 of the 57
+  iPhone 16 Pro Max: `nano-8bit` runs at 70 times real time in 0.9 GB of app memory (version
+  0.2) and `nano-fp16` at 41 in 1.2 GB (version 0.1), each with the reference's tokens in 56 of the 57
   cases. Core ML's GPU path needs more address space than an iPhone app has and stops the
   app when it runs out. The `runtime.ios` entries of `nano-fp32`, `2b-fp16` and `2b-fp32` in
   this repository still name the GPU; TranscribeKit does not follow them on iOS.
@@ -218,7 +218,7 @@ the source model and revision, and the export options recorded in each model.
   (from 5 s up). In the `-fp32` variants, and on an iPhone for now, every window is the 35 s
   one, so latency there does not shrink with the speech.
 - **Lanes (version 0.3 of the Swift package):** the `-fp16` and `-8bit` folders also hold `lanes16_<S>`, which
-  decode 16 chunks in one call for batches and long audio. Version 0.2 of the package ignores them.
+  decode up to 16 chunks in one call for batches and long audio. Version 0.2 of the package ignores them.
 - **The `-fp16` and `-8bit` folders need version 0.2 or later of the Swift package.** They
   are in a layout that version 0.1 does not read (it says so when it loads one).
 

@@ -32,7 +32,7 @@ model. Keep the app open while it prepares them. You can also start with just on
 
 | Model | Download | Identifier |
 | --- | ---: | --- |
-| Nano 8-bit | 465 MB | `nano-8bit` |
+| Nano 8-bit | 473 MB | `nano-8bit` |
 | Nano FP16 | 888 MB | `nano-fp16` |
 
 1. Tap **Record**, allow microphone access and speak for a few seconds. Dimmed words

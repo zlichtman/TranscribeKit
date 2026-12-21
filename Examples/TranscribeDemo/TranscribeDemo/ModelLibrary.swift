@@ -7,7 +7,7 @@ enum Variant: String, CaseIterable {
     case standard = "nano-fp16"
 
     var title: String { self == .compact ? "Nano 8-bit" : "Nano FP16" }
-    var size: String { self == .compact ? "465 MB" : "0.9 GB" }
+    var size: String { self == .compact ? "473 MB" : "0.9 GB" }
     var other: Self { self == .compact ? .standard : .compact }
 }
 

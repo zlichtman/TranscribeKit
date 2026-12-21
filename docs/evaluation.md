@@ -8,6 +8,9 @@ quick tier of public test sets.
 
 ## Result
 
+This page describes the builds of version 0.1.0. For the rebuilt variants of 0.2 and 0.3 see
+[windows.md](windows.md), "Lanes" and "Results".
+
 Quick tier, 2026-12-10/11, M5 Pro: 1,817 utterances, 5.3 h of audio (LibriSpeech test-clean and
 test-other 250 each, AMI-Cleaned 150, Earnings-22 2 sessions = 117 chunks, Monsoon en-IN 150,
 VoxPopuli-Cleaned-AA 100, FLEURS 14 languages x 50, HushBench 100 no-voice clips). Verbatim mode,
