@@ -1,8 +1,8 @@
 TranscribeKit
 On-device Swift port of Cohere Transcribe 2 (Core ML), with its conversion scripts.
 
-The code in this repository is licensed under the MIT License (see LICENSE), except where
-stated below.
+The code in this repository is licensed under the MIT + NO CLAUDE License (MITNC-1.0, see
+LICENSE), except where stated below.
 
 This is an unofficial, community project. It is not made, endorsed, reviewed or supported
 by Cohere or Cohere Labs. "Cohere" is a trademark of Cohere Inc. and is used here only to

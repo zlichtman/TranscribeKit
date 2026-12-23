@@ -419,7 +419,7 @@ settings are in [docs/encoder-export.md](docs/encoder-export.md).
 
 ## License
 
-The code is under the MIT License (see `LICENSE`). The converted models are under the
+The code is under the MIT + NO CLAUDE License (MITNC-1.0, see `LICENSE`). The converted models are under the
 Apache License 2.0, as are Cohere's originals, and are distributed separately with their
 own `LICENSE` and `NOTICE`. Some test fixtures contain transcripts of FLEURS clips under
 CC BY-SA 4.0: see `NOTICE`.
