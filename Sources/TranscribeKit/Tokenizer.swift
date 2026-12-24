@@ -134,6 +134,18 @@ package struct Tokenizer: Sendable {
         return PythonText.strip(text)
     }
 
+    /// The text of each token as `WordList` compares it: its letters, a space where a word starts, nothing for a
+    /// special token, and U+FFFD for a byte token.
+    package func letters() -> [[UInt32]] {
+        pieces.map { piece in
+            switch piece {
+            case .special: []
+            case .byte: [0xFFFD]
+            case .text(let bytes): String(decoding: bytes, as: UTF8.self).unicodeScalars.map(\.value)
+            }
+        }
+    }
+
     private static let replacementCharacter: [UInt8] = [0xEF, 0xBF, 0xBD]
 
     /// The byte of a byte-fallback token `<0xNN>` (exactly six bytes, two hexadecimal digits).

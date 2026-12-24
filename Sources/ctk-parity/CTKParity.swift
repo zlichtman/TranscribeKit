@@ -8,7 +8,7 @@ struct CTKParity: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "ctk-parity",
         abstract: "Checks the Swift runtime stage by stage against the Python reference's parity dumps, benchmarks it, and runs it over evaluation manifests.",
-        subcommands: [Check.self, Bench.self, Transcribe.self],
+        subcommands: [Check.self, Bench.self, Transcribe.self, Replay.self],
         defaultSubcommand: Check.self
     )
 }

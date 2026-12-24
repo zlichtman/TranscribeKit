@@ -55,7 +55,7 @@ struct Transcribe: AsyncParsableCommand {
     @Flag(help: "Clean the transcript up with the system's on-device language model: fillers, repeats and taken-back words go (needs Apple Intelligence; the text stays as it is where that is not available).")
     var polish = false
 
-    @Option(help: "With --polish: names and terms the speaker uses, as they should be spelled, separated by commas.")
+    @Option(help: "Names and terms to expect, as they should be spelled, separated by commas: the model listens for them, and --polish keeps to their spelling.")
     var vocabulary: String?
 
     @Flag(help: "Print the result, timings and memory as JSON.")
@@ -75,10 +75,11 @@ struct Transcribe: AsyncParsableCommand {
         let configuration = Transcriber.Configuration(
             encoderComputeUnits: encoderUnits?.value ?? .recommended,
             crossKVComputeUnits: crossKVUnits?.value ?? .recommended,
-            decoderComputeUnits: decoderUnits?.value ?? .recommended)
+            decoderComputeUnits: decoderUnits?.value ?? .recommended,
+            loading: terms(vocabulary).isEmpty ? .progressive : .complete)  // a list needs the part that loads last
         let transcriber = try await Transcriber(modelDirectory: try await source.directory(), configuration: configuration)
         let options = TranscriptionOptions(language: language == "auto" ? nil : Language(rawValue: language),
-                                           mode: TranscriptMode(rawValue: mode), dither: dither,
+                                           mode: TranscriptMode(rawValue: mode), vocabulary: terms(vocabulary), dither: dither,
                                            maximumTokensPerChunk: maxTokens, padsShortAudio: !noPadShortAudio,
                                            stopsRepetitionLoops: !noRepetitionStop,
                                            limitsTokensToAudioLength: !noTokenBudget,
@@ -120,6 +121,9 @@ struct Live: AsyncParsableCommand {
     @Option(help: "verbatim or clean.")
     var mode = "verbatim"
 
+    @Option(help: "Names and terms to expect, as they should be spelled, separated by commas.")
+    var vocabulary: String?
+
     @Option(help: "Seconds at which the unfinished segment is cut (at most 30).")
     var segmentLength = LiveTranscription.Settings().segmentLength
 
@@ -142,7 +146,9 @@ struct Live: AsyncParsableCommand {
     }
 
     private func simulate() async throws {
-        let transcriber = try await Transcriber(modelDirectory: try await source.directory())
+        let transcriber = try await Transcriber(
+            modelDirectory: try await source.directory(),
+            configuration: Transcriber.Configuration(loading: terms(vocabulary).isEmpty ? .progressive : .complete))
         let url = URL(fileURLWithPath: audio)
         let (samples, rate): ([Float], Double)
         do {
@@ -153,7 +159,7 @@ struct Live: AsyncParsableCommand {
         }
         guard !samples.isEmpty else { throw TranscriptionError.emptyAudio(url) }
         let options = TranscriptionOptions(language: language == "auto" ? nil : Language(rawValue: language),
-                                           mode: TranscriptMode(rawValue: mode))
+                                           mode: TranscriptMode(rawValue: mode), vocabulary: terms(vocabulary))
         let live = LiveTranscription(transcriber: transcriber, sampleRate: rate, options: options,
                                      settings: LiveTranscription.Settings(segmentLength: segmentLength))
         let verbose = verbose
@@ -414,14 +420,17 @@ struct Units: ExpressibleByArgument {
     }
 }
 
-/// The `--json` output.
+/// The names and terms of a `--vocabulary` option.
+func terms(_ vocabulary: String?) -> [String] {
+    (vocabulary ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+}
+
 /// The clean-up pass for `--polish`, with a note on standard error when the system has no language model to run it.
 func polisher(_ vocabulary: String?) -> TranscriptPolisher {
     if case .unavailable(let reason) = TranscriptPolisher.availability {
         FileHandle.standardError.write(Data("transcribekit-cli: --polish does nothing here: \(reason).\n".utf8))
     }
-    let terms = (vocabulary ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-    return TranscriptPolisher(options: .init(vocabulary: terms.filter { !$0.isEmpty }))
+    return TranscriptPolisher(options: .init(vocabulary: terms(vocabulary)))
 }
 
 /// The clean-up pass on its own: text in, cleaned text out.

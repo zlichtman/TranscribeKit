@@ -140,7 +140,8 @@ let text = try await transcribe(audioURL, modelDirectory: url)           // the 
   implementation and `Transcriber(model:store:)` using it. No network code, no repository name.
 - **`TranscriptionOptions`** (not `Codable`: it carries a callback and a post-processor, and its stored
   properties should not be an archive format): `language` (`nil` detects), `mode`, `dither` (default
-  1e-5, the reference's), `maximumTokensPerChunk` (generated tokens per 35 s chunk, end-of-text not
+  1e-5, the reference's), `vocabulary` (names and terms to expect, empty by default; with a list a chunk is decoded by
+  `BeamSearch` in the lanes, version 0.4), `maximumTokensPerChunk` (generated tokens per 35 s chunk, end-of-text not
   counted; `nil` means the model's 512 positions), `progress` (`@Sendable`, called before each chunk and
   after each token, on the transcriber's queue), `postProcessor` (applied to the joined text; its errors
   pass through unchanged, `unprocessedText` keeps the model's text).

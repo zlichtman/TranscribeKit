@@ -32,6 +32,19 @@ public struct TranscriptionOptions: Sendable {
     public var language: Language?
     /// The transcript style.
     public var mode: TranscriptMode
+    /// Words and phrases to expect that the model may not know, such as names, product names and technical terms,
+    /// spelled as they are written ("Faifman", "EBITDA", "Core ML"). A listed word is written where the audio fits it
+    /// about as well as what the model would have written. A word is recognized in either case, the
+    /// list's preferred. Everyday words do not belong here: the model knows them.
+    ///
+    /// Empty, the default, decodes exactly as without this option. With a list, a chunk is decoded by a beam search
+    /// (`BeamSearch`) in the model's lanes, which takes longer than the usual decoding, and one chunk at a time. It
+    /// needs a model with lane functions (format 2, since 0.3), and has no effect where the model has none.
+    /// They are loaded last: until `Transcriber.waitUntilFullyLoaded()` returns, audio may be decoded without the list.
+    public var vocabulary: [String]
+    /// What a letter of a listed word is worth in the search, as a natural log probability.
+    package var vocabularyStrength = TranscriptionOptions.defaultVocabularyStrength
+    package static let defaultVocabularyStrength = 0.5
     /// Amplitude of the deterministic noise added to the waveform before feature extraction, as the reference
     /// adds it (the noise is reproduced bit for bit); 0 disables it. The model's published transcripts were made
     /// with the default.
@@ -66,6 +79,7 @@ public struct TranscriptionOptions: Sendable {
     public init(
         language: Language? = nil,
         mode: TranscriptMode = .verbatim,
+        vocabulary: [String] = [],
         dither: Double = TranscriptionOptions.defaultDither,
         maximumTokensPerChunk: Int? = nil,
         padsShortAudio: Bool = true,
@@ -76,6 +90,7 @@ public struct TranscriptionOptions: Sendable {
     ) {
         self.language = language
         self.mode = mode
+        self.vocabulary = vocabulary
         self.dither = dither
         self.maximumTokensPerChunk = maximumTokensPerChunk
         self.padsShortAudio = padsShortAudio

@@ -204,7 +204,7 @@ found on a device.
    ```swift
    platforms: [.macOS(.v15), .iOS(.v18)],   // or later; the build fails without this line
    dependencies: [
-       .package(url: "https://github.com/zlichtman/TranscribeKit", from: "0.3.0"),
+       .package(url: "https://github.com/zlichtman/TranscribeKit", from: "0.4.0"),
    ],
    targets: [
        .target(name: "YourApp", dependencies: [
@@ -312,6 +312,18 @@ The design, what is verified and what is not: [docs/model-download.md](docs/mode
   can each be switched off in `TranscriptionOptions`: audio under 1 s is padded (the model
   invents sentences on very short audio), a repetition loop is stopped, and the number of
   tokens is limited by the length of the audio. They change none of the 57 test cases.
+- **Names and terms** (from version 0.4). `TranscriptionOptions(vocabulary: ["Faifman", "EBITDA"])`
+  listens for words the model may not know, in live dictation too. On six English test sets
+  (1,017 recordings, the lists made from their own names plus 200 others each), 87% of the
+  names and terms came out right with `nano-8bit` instead of 79%, and 89% instead of 83%
+  with `2b-8bit-ne`; the word error rate went from 3.24 to 3.07% and from 2.62 to 2.52%. It
+  also helps in the other languages tried (Arabic and Chinese were not). A listed word is now
+  and then written where another was said (15 and 9 times in two and a half hours), so list
+  the words you use, not everyday ones, and the forms you use: "Warszawa" does not cover
+  "Warszawie". Files are then transcribed one chunk at a time, `nano-8bit` at about 50 times
+  real time and `2b-8bit-ne` at about 28 on the M5 Pro. The part of the model that uses the
+  list is loaded last: `await transcriber.waitUntilFullyLoaded()` before the first audio that
+  needs it. Without a list nothing changes. Not measured on an iPhone.
 - **Clean-up of dictation.** `TranscriptPolisher` takes out what dictation leaves in:
   filler words, repeated words, false starts, and what the speaker took back ("on Monday,
   no, sorry, Tuesday" becomes "on Tuesday"). It uses the language model that ships with the

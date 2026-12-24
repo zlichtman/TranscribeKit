@@ -272,7 +272,9 @@ package final class TranscriptionEngine {
                 job.timings.features += chunk.featureSeconds
                 job.timings.encoder += chunk.encoderSeconds
                 // Format 1 runs CrossKV here; format 2 computes its outputs with the prompt, inside the decoding.
-                let decoder = try backend.startDecoder(encoderOutput: chunk.output, validEncoderFrames: chunk.encoderFrames)
+                let search = try wordSearch(for: chunk, options: options)
+                let decoder = search == nil
+                    ? try backend.startDecoder(encoderOutput: chunk.output, validEncoderFrames: chunk.encoderFrames) : nil
                 job.timings.crossKV += lap()
                 // The decoder has taken what it needs of the encoder's output, so the encoder is free: the next chunk
                 // of this audio, or the first of the next item, is prepared while this one is decoded.
@@ -289,9 +291,21 @@ package final class TranscriptionEngine {
                                               maximumSequenceLength: configuration.decoder.maxTokens,
                                               maximumNewTokens: limit,
                                               repetitionStop: options.stopsRepetitionLoops ? RepetitionStop() : nil)
-                let result = try decoding.run(decoder, prompt: job.prompt) { count in
+                func onToken(_ count: Int) {
                     options.progress?(TranscriptionProgress(chunkIndex: chunk.index, chunkCount: job.ranges.count,
                                                             tokenCount: count, fractionCompleted: done))
+                }
+                let result: GreedyDecoding.Result
+                if let search {
+                    let beams = BeamSearch(words: search.words, strength: options.vocabularyStrength, endOfText: decoding.endOfText,
+                                           maximumSequenceLength: decoding.maximumSequenceLength, maximumNewTokens: limit,
+                                           repetitionStop: decoding.repetitionStop)
+                    // A text that outgrows the lanes' caches is decoded without the list.
+                    result = try beams.run(search.beams, prompt: job.prompt, onToken: onToken)
+                        ?? decoding.run(backend.startDecoder(encoderOutput: search.output, validEncoderFrames: chunk.encoderFrames),
+                                        prompt: job.prompt, onToken: onToken)
+                } else {
+                    result = try decoding.run(decoder!, prompt: job.prompt, onToken: onToken)
                 }
                 job.timings.decoding += lap()
                 job.timings.decoderSteps += result.steps
@@ -325,6 +339,32 @@ package final class TranscriptionEngine {
         return results
     }
 
+    // MARK: Word list
+
+    /// The candidates a chunk with a word list is decoded into at once.
+    package var searchWidth = 8
+    private var lastWords: WordList?
+
+    /// What decoding a chunk with its word list needs; nil without a list, or where no lanes are loaded. The encoder's
+    /// output is copied, since the next chunk is encoded meanwhile.
+    private func wordSearch(for chunk: EncodedChunk, options: TranscriptionOptions) throws
+        -> (words: WordList, beams: LaneBeams, output: MLMultiArray)?
+    {
+        guard !options.vocabulary.isEmpty,
+              let set = backend.laneSets().first(where: { $0.crossFrames >= chunk.encoderFrames }) else { return nil }
+        let words: WordList
+        if let lastWords, lastWords.words == options.vocabulary {
+            words = lastWords  // live transcription passes the same list every second
+        } else {
+            words = WordList(options.vocabulary, pieces: tokenizer.letters())
+            lastWords = words
+        }
+        guard !words.isEmpty else { return nil }
+        let output = try MultiArrays.make([1, chunk.encoderFrames, configuration.encoder.hiddenSize], chunk.output.dataType)
+        MultiArrays.copyRows(chunk.output, into: output, rows: chunk.encoderFrames)
+        return (words, LaneBeams(set, width: searchWidth, encoderOutput: output, validFrames: chunk.encoderFrames), output)
+    }
+
     // MARK: Lanes
 
     /// Whether a batch of two or more items, or one item of several chunks (audio longer than 35 s), is decoded in
@@ -334,7 +374,8 @@ package final class TranscriptionEngine {
 
     /// Whether `transcribe(batch:completed:)` would decode `items` in lanes now.
     private func lanesApply(to items: [BatchItem], allowingOne: Bool = false) -> [LaneSet]? {
-        guard usesLanes, items.count >= (allowingOne ? 1 : 2) else { return nil }
+        // A chunk with a word list takes the lanes for its own candidates (`wordSearch`).
+        guard usesLanes, items.count >= (allowingOne ? 1 : 2), items.allSatisfy({ $0.options.vocabulary.isEmpty }) else { return nil }
         let sets = backend.laneSets()
         // Every chunk needs a set that holds it: the one of the full cross-attention length.
         guard let largest = sets.last, largest.crossFrames >= configuration.encoder.maxEncoderFrames else { return nil }

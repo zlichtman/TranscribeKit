@@ -176,20 +176,19 @@ timing.
 
 ### On an iPhone
 
-Nothing of format 2 is measured on a phone yet, and one thing there differs from a Mac in
+One thing differs from a Mac in
 a way that matters: an app's memory includes the models the Neural Engine runs (version
 0.1: 0.8 GB for the 8-bit Nano and 2.6 GB for the 8-bit 2B on an iPhone 16 Pro Max, which
-gives an app about 3.5 GB), and the system ends an app that takes too much. Whether two
-functions of one package share their weights on the Neural Engine is not known. If they do
-not, the seven windows of the 8-bit Nano are 2.6 GB. So:
+gives an app about 3.5 GB), and the system ends an app that takes too much. So:
 
 - For iOS every variant's `config.json` names the full window and the largest decoder size
   alone, which is what version 0.1 loads (`recipes.IOS_LOADS_THE_FULL_SIZES_ONLY`). A phone
-  then gains the prompt in one call and the shared arrays, not yet the shorter windows.
+  then gains the prompt in one call and the shared arrays, not the shorter windows. Measured
+  on that phone with the 8-bit Nano: 70 to 71 times real time (version 0.1: 69), 0.9 GB. With
+  the shorter windows as well: 82 times, but 1.6 to 2.3 GB and 90 s for the first load.
 - Before any further piece is loaded, on any platform that sets an app a memory limit, the
   runtime asks how much the app may still take and leaves the piece out if its files and
-  a reserve of 0.6 GB do not fit (`MemoryRoom`). So a config that names more windows is safe
-  to try on a device, which is the next measurement to make.
+  a reserve of 0.6 GB do not fit (`MemoryRoom`).
 
 ### Findings
 
@@ -354,9 +353,5 @@ stack). Each layer now reads its keys and values directly.
 
 ## 10. Open
 
-- An iPhone: nothing of format 2 is measured on a phone yet (section 5). The shorter
-  windows should matter most there: on the phone's Neural Engine the 35 s window of the
-  8-bit Nano takes 81 ms.
-- Decoding several chunks in one decoder call (lanes). Rows in a call are nearly free, so
-  a batch or a long recording could be decoded several times faster; the decoder is what
-  limits the batch call now (93% of its time).
+- Lanes on an iPhone are not measured.
+- The 2B encoder limits 2B in lanes (section 6b).

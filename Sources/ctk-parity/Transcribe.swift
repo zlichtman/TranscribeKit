@@ -43,6 +43,12 @@ struct Transcribe: AsyncParsableCommand {
     @Flag(help: "With --batch: decode one chunk at a time even where the model has lane functions.")
     var noLanes = false
 
+    @Option(help: "A file of words to expect, one a line (TranscriptionOptions.vocabulary).")
+    var words: String?
+
+    @Option(help: "What a letter of a listed word is worth, as a natural log probability.")
+    var wordStrength = TranscriptionOptions.defaultVocabularyStrength
+
     func validate() throws {
         guard ["verbatim", "clean"].contains(mode) else { throw ValidationError("--mode must be verbatim or clean") }
         guard ["given", "auto"].contains(language) else { throw ValidationError("--language must be given or auto") }
@@ -51,6 +57,7 @@ struct Transcribe: AsyncParsableCommand {
     func run() async throws {
         let manifest = try EvalManifest(contentsOf: URL(fileURLWithPath: self.manifest))
         let modelURL = URL(fileURLWithPath: modelDir)
+        let vocabulary = try words.map { try String(contentsOfFile: $0, encoding: .utf8).split(separator: "\n").map(String.init) } ?? []
         var configuration = units.configuration
         if progressive { configuration.loading = .progressive }
         if noLanes { configuration.decodesInLanes = false }
@@ -71,7 +78,7 @@ struct Transcribe: AsyncParsableCommand {
                 runtime: "TranscribeKit \(Self.gitCommit() ?? "unknown commit")", torchThreads: nil),
             decoding: EvalResults.Decoding(mode: mode, language: language, dither: guards.dither,
                                            maxTokensPerChunk: guards.maximumTokensPerChunk,
-                                           guards: Self.describe(guards)),
+                                           guards: Self.describe(guards) + (vocabulary.isEmpty ? "" : "; \(vocabulary.count) words, strength \(wordStrength)")),
             manifest: EvalResults.ManifestRef(name: manifest.name, sha256: manifest.sha256),
             host: SystemSnapshot.now(),
             // Loading includes the warm-up predictions (`Transcriber.ModelInfo.loadTime`).
@@ -84,6 +91,8 @@ struct Transcribe: AsyncParsableCommand {
         func options(for utterance: EvalManifest.Utterance) -> TranscriptionOptions {
             var options = guards
             options.mode = TranscriptMode(rawValue: mode)
+            options.vocabulary = vocabulary
+            options.vocabularyStrength = wordStrength
             options.language = language == "given" ? Language(rawValue: utterance.language) : nil
             return options
         }
@@ -176,14 +185,14 @@ struct Transcribe: AsyncParsableCommand {
             thermalState: SystemSnapshot.thermalStateName(ProcessInfo.processInfo.thermalState), error: nil)
     }
 
-    private static func describe(_ options: TranscriptionOptions) -> String {
+    static func describe(_ options: TranscriptionOptions) -> String {
         "pad short audio \(options.padsShortAudio ? "on" : "off"), repetition stop \(options.stopsRepetitionLoops ? "on" : "off"), "
             + "token budget \(options.limitsTokensToAudioLength ? "on" : "off")"
     }
 
     /// The repository's commit, with `-dirty` when the working tree has changes, or nil outside a git checkout
     /// (and where a program cannot start another: the package's tests are also built for iOS).
-    private static func gitCommit() -> String? {
+    static func gitCommit() -> String? {
         #if os(macOS)
         func git(_ arguments: [String]) -> String? {
             let process = Process()
