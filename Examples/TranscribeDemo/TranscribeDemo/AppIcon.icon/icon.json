@@ -1,0 +1,21 @@
+{
+  "fill" : {
+    "solid" : "srgb:0.98039,0.28235,0.08627,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "image-name" : "Zlook.png",
+          "name" : "Zlook"
+        }
+      ]
+    }
+  ],
+  "supported-platforms" : {
+    "circles" : [
+      "watchOS"
+    ],
+    "squares" : "shared"
+  }
+}
