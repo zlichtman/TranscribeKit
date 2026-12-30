@@ -1,0 +1,69 @@
+name: Swift tests
+
+on:
+  workflow_dispatch:  # a push that replaces the only commit of main does not start this by itself
+  push:
+    paths:
+      - 'Package.*'
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'Examples/CaptionStudio/**'
+      - 'Examples/TranscribeDemo/**'
+      - '.github/workflows/swift.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the command-line tool
+        run: swift build --scratch-path "$RUNNER_TEMP/TranscribeKit-spm" --product transcribekit-cli
+      - name: Check live input errors without a model
+        run: |
+          cli="$(swift build --scratch-path "$RUNNER_TEMP/TranscribeKit-spm" --show-bin-path)/transcribekit-cli"
+          check_error() {
+            if "$cli" live missing.wav --model-dir missing --segment-length "$1" 2> "$RUNNER_TEMP/error"; then
+              exit 1
+            fi
+            grep -F -- "$2" "$RUNNER_TEMP/error"
+          }
+          check_error 5 '--segment-length must be'
+          check_error 36 '--segment-length must be'
+          check_error 35 'No such file:'
+      - name: Check caption arguments without a model
+        run: |
+          cli="$(swift build --scratch-path "$RUNNER_TEMP/TranscribeKit-spm" --show-bin-path)/transcribekit-cli"
+          expect_error() {
+            message="$1"
+            shift
+            if "$cli" "$@" </dev/null 2> "$RUNNER_TEMP/error"; then
+              exit 1
+            fi
+            grep -F -- "$message" "$RUNNER_TEMP/error"
+          }
+          expect_error 'needs --aligner-dir' transcribe missing.wav --model-dir missing --subtitles srt
+          expect_error 'Choose --json or --subtitles' transcribe missing.wav --model-dir missing --subtitles vtt --json
+          expect_error 'Omit --polish' transcribe missing.wav --model-dir missing --subtitles vtt --polish
+          expect_error 'No such file:' align missing.wav --aligner-dir missing
+      - name: Test the caption editor
+        run: swift test --package-path Examples/CaptionStudio --scratch-path "$RUNNER_TEMP/CaptionStudio-spm"
+      - name: Build Caption Studio and compare its Mac, iPhone and iPad identities
+        run: |
+          derived="$RUNNER_TEMP/CaptionStudio-xcode"
+          for platform in macOS iOS; do
+            xcodebuild -quiet -project Examples/TranscribeDemo/TranscribeDemo.xcodeproj \
+              -scheme TranscribeDemo -configuration Release -derivedDataPath "$derived" \
+              -destination "generic/platform=$platform" CODE_SIGNING_ALLOWED=NO build
+          done
+          Examples/CaptionStudio/check-apps.sh "$derived/Build/Products/Release/Caption Studio.app" \
+            "$derived/Build/Products/Release-iphoneos/Caption Studio.app"
+      - name: Run Swift tests
+        # Keep CPU-heavy audio tests from starving the download tests' five-second timers.
+        # Each concurrency test still starts its own parallel tasks.
+        run: swift test --scratch-path "$RUNNER_TEMP/TranscribeKit-spm" --no-parallel

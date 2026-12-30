@@ -1,0 +1,11 @@
+# Evaluation harness (ctk.eval), on top of requirements.txt. Pinned to the versions installed in
+# work.nosync/venv on 2026-12-10 (Python 3.12). Evaluation only: nothing here ships with the library.
+#   uv pip install --python work.nosync/venv/bin/python -r conversion/requirements-eval.txt
+kaldialign==0.12.0      # Apache-2.0; alignment, as the Open ASR Leaderboard scores
+num2words==0.5.14       # LGPL; numbers to words in the vendored multilingual normalizer (imported, not vendored)
+opencc==1.4.2           # Apache-2.0; traditional to simplified Chinese in the vendored Chinese normalizer
+wetext==0.2.1           # Apache-2.0; Chinese number normalization (its FSTs ship in the wheel; no download at run time)
+pyarrow==26.0.1         # Apache-2.0; reading the test sets' parquet files in ctk.eval.prepare
+# Installed with them: docopt==0.6.2 (MIT), kaldifst==1.9.2 (Apache-2.0), contractions==0.1.73 (MIT),
+# textsearch==0.0.24 (MIT), anyascii==0.3.3 (ISC), pyahocorasick==2.3.1 (BSD-3-Clause and public domain).
+# Already in the environment and also used: regex (Apache-2.0 AND CNRI-Python), numpy, soundfile, soxr.

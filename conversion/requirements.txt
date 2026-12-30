@@ -1,0 +1,18 @@
+# Direct dependencies of ctk (conversion/pyproject.toml), pinned to the versions installed in
+# work.nosync/venv (uv pip freeze --python work.nosync/venv/bin/python, 2026-12-10). Python 3.12.
+torch==2.7.1
+transformers==5.27.0
+tokenizers==0.23.3
+coremltools==9.0
+numpy==2.3.5
+soundfile==0.14.0
+soxr==1.2.0
+safetensors==0.8.0
+huggingface-hub==2.6.0
+# dev
+pytest==9.2.0
+jiwer==4.0.0
+scipy==1.18.1
+scikit-learn==1.10.0
+librosa==1.0.1
+tqdm==4.70.1
