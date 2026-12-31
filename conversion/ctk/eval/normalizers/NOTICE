@@ -1,0 +1,25 @@
+Vendored text normalizers of the Open ASR Leaderboard
+
+The Python files in this folder, except __init__.py, are copied from
+huggingface/open_asr_leaderboard (https://github.com/huggingface/open_asr_leaderboard) at commit
+5c801ba1ea3a71e8fd10cab6d623f44ead7ee95f (2026-12-09), licensed under the Apache License,
+Version 2.0 (LICENSE in this folder; copyright The HuggingFace Inc. team):
+
+  normalizer.py            normalizer/normalizer.py, unchanged
+  english_abbreviations.py normalizer/english_abbreviations.py, unchanged
+  chinese_normalizer.py    normalizer/chinese_normalizer.py, unchanged
+  armenian_normalizer.py   normalizer/armenian_normalizer.py, unchanged
+  multilingual.py          normalizer/data_utils.py lines 20-141, unchanged; imports added
+  scoring_utils.py         normalizer/eval_utils.py lines 73-75 and 112-142, and
+                           transformers/run_eval.py lines 36-46, unchanged; imports added
+
+normalizer.py states: "Copyright 2022 The OpenAI team and The HuggingFace Team. All rights
+reserved. Most of the code is copy pasted from the original whisper repository". The Whisper
+repository (https://github.com/openai/whisper) is licensed under the MIT License, Copyright (c)
+2022 OpenAI; its notice is in LICENSE-whisper in this folder.
+
+__init__.py is TranscribeKit's own code (MIT, see the repository's LICENSE).
+
+These files are used only to score transcripts in the evaluation harness (ctk.eval). They import
+num2words (LGPL), regex, opencc and wetext as installed packages; none of their code is copied
+here.

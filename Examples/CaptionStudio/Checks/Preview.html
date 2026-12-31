@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Caption Studio · Layout comparison</title>
+<link rel="icon" href="StudioMark.png">
+<style>
+  * { box-sizing: border-box }
+  body {
+    --bg: #f1f5f3; --ink: #102d29; --soft: #47625f; --paper: #fff; --line: #163b3526;
+    --accent: #00614c; --shadow: #0e2e2817;
+    margin: 0; color-scheme: light; color: var(--ink); background: var(--bg);
+    font: 15px/1.48 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  }
+  body:has(#dark:checked) {
+    color-scheme: dark; --bg: #0d1b1c; --ink: #f1faf6; --soft: #b3c5c3; --paper: #1c2f2e;
+    --line: #ffffff24; --accent: #80f3c6; --shadow: #0003;
+  }
+  main { margin: auto; width: min(94%, 1380px, max(1000px, (100svh - 225px) * 1.78)); padding: 28px 0 }
+  header, .identity, .options, h2, footer, nav { display: flex; align-items: center; gap: 12px }
+  header, footer, h2 { justify-content: space-between }
+  header, footer, .options { flex-wrap: wrap }
+  .identity img { width: 48px; height: 48px; border-radius: 24% }
+  h1, h2, p, figure { margin: 0 }
+  h1 { font-size: 22px; letter-spacing: -.03em; line-height: 1.18 }
+  h2 { font-size: 15px; font-weight: 600; margin: 0 2px 12px }
+  p, h2 span, nav { color: var(--soft); font-size: 13px; font-weight: 450 }
+  kbd { font: inherit; color: var(--ink); font-variant-numeric: tabular-nums }
+  fieldset { border: 1px solid var(--line); padding: 3px; border-radius: 13px; margin: 0; display: flex; gap: 3px }
+  input, legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  label { cursor: pointer; color: var(--soft); padding: 8px 13px; border-radius: 10px; font-size: 14px; font-weight: 550 }
+  input:checked + label { background: var(--paper); color: var(--accent); box-shadow: 0 1px 6px var(--shadow) }
+  input:focus-visible + label, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px }
+  .previews { display: grid; grid-template-columns: 1020fr 393fr; gap: clamp(24px,3.2vw,48px); margin: 32px 0 26px }
+  figure { min-width: 0 }
+  figure a { display: block; cursor: zoom-in; border-radius: 16px; box-shadow: 0 14px 34px var(--shadow), 0 0 0 1px var(--line) }
+  figure img { display: block; width: 100%; height: auto; border-radius: inherit }
+  body:has(#welcome:checked) .editor, body:has(#editor:checked) .welcome,
+  body:has(#light:checked) .dark, body:has(#dark:checked) .light { display: none }
+  figcaption { margin: 24px 0 0; max-width: 68ch; color: var(--soft) }
+  strong { color: var(--ink) }
+  footer { padding-top: 16px; border-top: 1px solid var(--line) }
+  nav a { font-weight: 600; color: var(--accent); text-underline-offset: 3px }
+  @media (max-width: 800px) {
+    main { width: min(92%, 600px); padding-top: 20px }
+    header { gap: 18px }
+    .options { gap: 8px }
+    label { padding: 8px 10px }
+    .previews { grid-template-columns: 1fr; margin-top: 25px }
+    figure:last-child { width: min(100%, 393px); justify-self: center }
+    figcaption { margin-top: 16px }
+  }
+</style>
+<main>
+  <header>
+    <div class="identity">
+      <img src="StudioMark.png" alt="">
+      <div><h1>Caption Studio</h1><p>Layout comparison</p></div>
+    </div>
+    <div class="options">
+      <fieldset>
+        <legend>Screen</legend>
+        <input id="welcome" type="radio" name="screen"><label for="welcome">Welcome</label>
+        <input id="editor" type="radio" name="screen" checked><label for="editor">Editor</label>
+      </fieldset>
+      <fieldset>
+        <legend>Appearance</legend>
+        <input id="light" type="radio" name="appearance" checked><label for="light">Light</label>
+        <input id="dark" type="radio" name="appearance"><label for="dark">Dark</label>
+      </fieldset>
+    </div>
+  </header>
+  <section class="previews" aria-label="Two sizes of the same SwiftUI view">
+    <figure>
+      <h2>Desktop <span>1,020 pt &nbsp;·&nbsp; <kbd>⌘1</kbd></span></h2>
+      <a class="editor light" href="desktop-editor-light.png"><img src="desktop-editor-light.png" alt="Light desktop editor with the transcript beside the second caption"></a>
+      <a class="editor dark" href="desktop-editor-dark.png"><img src="desktop-editor-dark.png" alt="Dark desktop editor with the transcript beside the second caption"></a>
+      <a class="welcome light" href="desktop-welcome-light.png"><img src="desktop-welcome-light.png" alt="Light desktop welcome screen with the recording drop area"></a>
+      <a class="welcome dark" href="desktop-welcome-dark.png"><img src="desktop-welcome-dark.png" alt="Dark desktop welcome screen with the recording drop area"></a>
+      <figcaption class="editor"><strong>The classroom blog</strong> · 14.1 seconds · 4 captions · 29 words
+        <p>Both previews show the same line at 4.46 seconds. On a narrow screen, choose Edit line to change the text or timing.</p>
+      </figcaption>
+      <figcaption class="welcome"><strong>Choose Try sample in Caption Studio.</strong>
+        <p>The app can transcribe the example offline. Switch widths with the View menu on Mac to keep your edits and playback position.</p>
+      </figcaption>
+    </figure>
+    <figure>
+      <h2>Phone width <span>393 pt &nbsp;·&nbsp; <kbd>⌘2</kbd></span></h2>
+      <a class="editor light" href="compact-editor-light.png"><img src="compact-editor-light.png" alt="Light compact editor with the preview above the captions"></a>
+      <a class="editor dark" href="compact-editor-dark.png"><img src="compact-editor-dark.png" alt="Dark compact editor with the preview above the captions"></a>
+      <a class="welcome light" href="compact-welcome-light.png"><img src="compact-welcome-light.png" alt="Light compact welcome screen with media and sample buttons"></a>
+      <a class="welcome dark" href="compact-welcome-dark.png"><img src="compact-welcome-dark.png" alt="Dark compact welcome screen with media and sample buttons"></a>
+    </figure>
+  </section>
+  <footer>
+    <p>Rendered on Mac from the shared editor. Native iOS controls and safe areas may differ. Select a preview for full size.</p>
+    <nav aria-label="Example subtitle files">Sample exports <a download href="Example.srt">SRT</a><a download href="Example.vtt">WebVTT</a><a href="NOTICE.txt">Credits</a></nav>
+  </footer>
+</main>
+</html>
